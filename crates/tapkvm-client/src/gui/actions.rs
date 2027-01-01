@@ -1,7 +1,7 @@
 //! What the client can be told to do (D124): one list for the menu bar, the
 //! toolbar and the keyboard, so all three always agree.
 
-use crate::config::Scaling;
+use crate::config::{Scaling, VideoDecoding};
 use eframe::egui::{Key, Modifiers};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +17,8 @@ pub enum Action {
     Toolbar,
     StatusBar,
     Scale(Scaling),
+    /// What decodes the video on this computer, for each box (D267).
+    Decoding(VideoDecoding),
     Smooth,
     Keyframe,
     // ---- snapshots and recordings

@@ -73,7 +73,7 @@ pub struct ShownPrefs {
 const SHARED_DETAILS: &str = "An admin of this box can then see the version of this app, the system and the processor. They also see what decodes the video, and what the video hardware can do. The app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture, no names, no addresses and no files. The box keeps the last 10 connections of this device, for 30 days at most. If you turn this off while you are connected, the box deletes them.";
 
 /// The values of *Video decoding* with their texts. Automatic depends on the system.
-fn decoding_choices(automatic_uses_hardware: bool) -> [(VideoDecoding, &'static str, &'static str); 3] {
+pub(super) fn decoding_choices(automatic_uses_hardware: bool) -> [(VideoDecoding, &'static str, &'static str); 3] {
     let automatic = if automatic_uses_hardware {
         "The app selects the decoder. On this system, it uses the graphics chip if it works and is fast enough."
     } else {

@@ -20,6 +20,7 @@ struct Painted {
     marks: Vec<egui::Rect>,
     /// Where the picture of the box is.
     pictures: Vec<egui::Rect>,
+    inks: Vec<(String, egui::Color32, egui::Color32)>,
 }
 
 impl Painted {
@@ -37,11 +38,43 @@ struct Shapes {
     fills: Vec<(egui::Color32, egui::Rect)>,
     marks: Vec<egui::Rect>,
     pictures: Vec<egui::Rect>,
+    /// Each text with its colour, and the colour behind it.
+    inks: Vec<(String, egui::Color32, egui::Color32)>,
+}
+
+impl Shapes {
+    /// What is painted at `at` so far.
+    fn behind(&self, at: egui::Pos2) -> egui::Color32 {
+        self.fills.iter().filter(|(c, r)| c.a() > 0 && r.contains(at)).fold(egui::Color32::BLACK, |b, (c, _)| b.blend(*c))
+    }
+}
+
+/// The contrast of two colours, as WCAG counts it: 1 to 21.
+fn contrast(a: egui::Color32, b: egui::Color32) -> f32 {
+    let light = |c: egui::Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
 }
 
 fn collect(shape: &egui::Shape, out: &mut Shapes) {
     match shape {
-        egui::Shape::Text(t) => out.texts.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Text(t) => {
+            let rect = t.galley.rect.translate(t.pos.to_vec2());
+            let back = out.behind(rect.center());
+            for s in &t.galley.job.sections {
+                let c = if s.format.color == egui::Color32::PLACEHOLDER { t.fallback_color } else { s.format.color };
+                let c = t.override_text_color.unwrap_or(c);
+                // A faded text belongs to something that is off.
+                if c.a() == 255 && t.opacity_factor == 1.0 {
+                    let back = if s.format.background.a() > 0 { back.blend(s.format.background) } else { back };
+                    out.inks.push((t.galley.text().to_string(), c, back));
+                }
+            }
+            out.texts.push((t.galley.text().to_string(), rect));
+        }
         egui::Shape::Rect(r) => out.fills.push((r.fill, r.rect)),
         egui::Shape::LineSegment { points, .. } => out.marks.push(egui::Rect::from_two_pos(points[0], points[1])),
         egui::Shape::Path(p) => out.marks.push(egui::Rect::from_points(&p.points)),
@@ -93,7 +126,7 @@ impl Win {
         let mut out = self.ctx.run_ui(input, |ui| a.draw(ui));
         let mut sh = Shapes::default();
         out.shapes.iter().for_each(|c| collect(&c.shape, &mut sh));
-        let Shapes { texts, fills, marks, pictures } = sh;
+        let Shapes { texts, fills, marks, pictures, inks } = sh;
         let asked = format!(
             "{:?} {:?} {:?}",
             out.platform_output.cursor_icon,
@@ -102,7 +135,7 @@ impl Win {
         );
         out.textures_delta.clear();
         self.log += &asked;
-        Painted { texts, asked, fills, marks, pictures }
+        Painted { texts, asked, fills, marks, pictures, inks }
     }
 
     fn frames(&mut self, a: &mut TapKvmApp, n: usize) -> Painted {
@@ -190,6 +223,7 @@ impl Win {
             fills: [p.fills, p2.fills].concat(),
             marks: [p.marks, p2.marks].concat(),
             pictures: [p.pictures, p2.pictures].concat(),
+            inks: vec![],
         }
     }
 
@@ -1453,6 +1487,23 @@ fn close_menus(w: &mut Win, a: &mut TapKvmApp) {
     w.press(a, egui::pos2(640.0, 500.0));
 }
 
+/// D267: the decoder can be changed beside the picture, as in the phone apps. It is the setting
+/// of the preferences, and the menu says what decodes now.
+#[test]
+fn the_view_menu_changes_the_video_decoding() {
+    use crate::config::VideoDecoding as V;
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    assert_eq!(a.cfg.app.video_decoding, V::Automatic);
+    for (name, v) in [("Software", V::Software), ("Hardware", V::Hardware), ("Automatic", V::Automatic)] {
+        w.menu(&mut a, "View", &["Video decoding", name]);
+        assert_eq!(a.cfg.app.video_decoding, v);
+    }
+    a.shared.lock().unwrap().decoder = Some(crate::decode::State { label: "OpenH264".into(), ..Default::default() });
+    let now = a.shared.lock().unwrap().decoder.as_ref().unwrap().in_use();
+    assert!(w.peek(&mut a, "View", &["Video decoding"]).has(&now), "{now}");
+}
+
 /// A ticked or current menu row shows a check in its own column, not the
 /// blue selected fill (unreadable in Light), in both themes.
 #[test]
@@ -1467,6 +1518,7 @@ fn view_menu_rows_never_use_the_accent_fill() {
             "Smooth when resized",
             "Statistics",
             "Refresh the picture",
+            "Video decoding",
             "Stream quality",
             "Toolbar",
             "Status bar",
@@ -1479,7 +1531,7 @@ fn view_menu_rows_never_use_the_accent_fill() {
         assert_eq!(on, ["Smooth when resized", "Toolbar", "Status bar"], "{theme:?}");
         assert_eq!(row(&p, "Smooth when resized").min.x, row(&p, "Statistics").min.x, "one check column for on and off rows");
         close_menus(&mut w, &mut a);
-        for sub in ["Picture size", "Stream quality"] {
+        for sub in ["Picture size", "Video decoding", "Stream quality"] {
             let p = open_menu(&mut w, &mut a, "View", Some(sub));
             assert!(!p.fills.iter().any(|(c, _)| is_accent(*c)), "{theme:?}: {sub} rows on the accent fill");
             let checks = p.marks.len();
@@ -1487,6 +1539,54 @@ fn view_menu_rows_never_use_the_accent_fill() {
             close_menus(&mut w, &mut a);
         }
     }
+}
+
+/// D268: each text stands out from what is behind it, in both themes: the list, the picture with
+/// each state of the status bar, the menus and the dialogs.
+#[test]
+fn every_text_stands_out_in_both_themes() {
+    let mut bad = vec![];
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut look = |what: &str, p: &Painted| {
+            assert!(p.inks.len() > 3, "{what}: nothing to look at");
+            for (t, ink, back) in &p.inks {
+                let c = contrast(*ink, *back);
+                if !t.trim().is_empty() && c < 3.0 {
+                    bad.push(format!("{theme:?}, {what}: {t:?} has {c:.1} ({ink:?} on {back:?})"));
+                }
+            }
+        };
+        let (mut a, _rx) = playing(true);
+        a.cfg.app.theme = theme;
+        let mut w = Win::with_theme(theme);
+        look("the picture", &w.frames(&mut a, 3));
+        a.recording_since = Some(std::time::Instant::now());
+        a.show_stats = true;
+        a.shared.lock().unwrap().conn.encrypted = Some(false);
+        look("recording, unencrypted", &w.frames(&mut a, 3));
+        a.recording_since = None;
+        for menu in ["File", "View", "Control", "Sound", "Help"] {
+            open_menu(&mut w, &mut a, menu, None);
+            // A menu and a dialog fade in.
+            look(menu, &w.frames(&mut a, 30));
+            close_menus(&mut w, &mut a);
+        }
+        let prefs = Dialog::preferences(&a.cfg);
+        for (what, d) in
+            [("about", Dialog::About), ("keys", Dialog::Shortcuts), ("details", Dialog::ConnectionDetails), ("preferences", prefs)]
+        {
+            a.dialog = Some(d);
+            look(what, &w.frames(&mut a, 30));
+        }
+        a.dialog = None;
+        a.shared.lock().unwrap().connected = false;
+        look("connecting", &w.frames(&mut a, 3));
+        a.perform(super::Action::Disconnect, &w.ctx.clone());
+        look("the list", &w.frames(&mut a, 3));
+    }
+    bad.sort();
+    bad.dedup();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// Sound → Mute: the check follows muting, never the blue fill.

@@ -188,7 +188,7 @@ The client watches and controls. You manage the users, video settings, mouse typ
 
 ### Video decoding
 
-*Video decoding*, in the *Video* part of the preferences, selects what decodes the picture on this computer:
+*Video decoding* selects what decodes the picture on this computer. It is in the *Video* part of the preferences. While you watch a box, it is also in *View → Video decoding*:
 
 - **Automatic** (the default): on Linux and macOS, the graphics chip decodes the video if it can. If not, the client decodes in software with OpenH264. On Windows, *Automatic* is software.
 - **Hardware:** the graphics chip decodes the video if it can, on each system. The client then uses the chip also if software is faster. After a fault, the client continues in software.

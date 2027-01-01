@@ -262,6 +262,7 @@ impl TapKvmApp {
                 self.change_cfg(move |c| c.app.show_status_bar = on);
             }
             Action::Scale(s) => self.change_profile(move |p| p.scaling = s),
+            Action::Decoding(d) => self.change_cfg(move |c| c.app.video_decoding = d),
             Action::Smooth => {
                 let on = !self.profile().smooth;
                 self.change_profile(move |p| p.smooth = on);
@@ -473,6 +474,23 @@ impl TapKvmApp {
                     if item(ui, v.connected, "Refresh the picture", &Action::Keyframe) {
                         act = Some(Action::Keyframe);
                     }
+                    ui.menu_button("Video decoding", |ui| {
+                        for (d, l, text) in super::dialogs::decoding_choices(crate::decode::AUTOMATIC_USES_HARDWARE) {
+                            let a = Action::Decoding(d);
+                            ui.scope(|ui| {
+                                if tick(ui, self.cfg.app.video_decoding == d, l, &a) {
+                                    act = Some(a);
+                                }
+                            })
+                            .response
+                            .on_hover_text(text);
+                        }
+                        let now = self.shared.lock().unwrap().decoder.as_ref().map(crate::decode::State::in_use);
+                        if let Some(now) = now {
+                            ui.separator();
+                            ui.add(egui::Label::new(egui::RichText::new(now).small()).wrap());
+                        }
+                    });
                     // What the box sends to everyone: size, rate and bitrate (D125).
                     ui.menu_button("Stream quality", |ui| {
                         let Some(t) = v.tune.as_ref().filter(|t| !t.levels.is_empty()) else {
@@ -799,15 +817,14 @@ impl TapKvmApp {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                    // The colours of the theme: fixed ones were too pale on a light bar (D268).
+                    let colours = super::look::palette(ui);
                     let (dot, words) = if !v.on_player {
-                        (egui::Color32::GRAY, format!("{} saved server(s)", self.cfg.servers.len()))
+                        (colours.on_surface_variant, format!("{} saved server(s)", self.cfg.servers.len()))
                     } else if v.connected {
-                        (egui::Color32::from_rgb(60, 180, 90), v.connection.clone())
+                        (colours.success, v.connection.clone())
                     } else {
-                        (
-                            egui::Color32::from_rgb(230, 170, 40),
-                            if v.connection.is_empty() { "connecting…".into() } else { v.connection.clone() },
-                        )
+                        (colours.warning, if v.connection.is_empty() { "connecting…".into() } else { v.connection.clone() })
                     };
                     ui.colored_label(dot, "●");
                     // A long reason for a lost connection leaves room for the rest; the picture shows all of it.
@@ -818,7 +835,7 @@ impl TapKvmApp {
                     if let Some(t) = self.recording_since {
                         let s = t.elapsed().as_secs();
                         ui.separator();
-                        ui.colored_label(egui::Color32::from_rgb(220, 60, 60), format!("● Recording {}:{:02}", s / 60, s % 60));
+                        ui.colored_label(colours.error, format!("● Recording {}:{:02}", s / 60, s % 60));
                     }
                     if v.on_player {
                         ui.separator();
@@ -826,7 +843,7 @@ impl TapKvmApp {
                         let r = status_text(
                             ui,
                             if v.encrypted == Some(false) {
-                                egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
+                                egui::RichText::new(format!("🔓 {enc}")).color(colours.warning)
                             } else {
                                 egui::RichText::new(format!("🔒 {enc}"))
                             },

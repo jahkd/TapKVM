@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 @testable import TapKVM
 
@@ -88,5 +89,33 @@ struct GlueTests {
         #expect(Pictures.shared.newest?.width == 2 && layer.contents != nil)
         Pictures.shared.clear()
         #expect(Pictures.shared.newest == nil && layer.contents == nil)
+    }
+}
+
+/// D268: each text and icon stands out from what is behind it, in the dark and the light theme.
+@MainActor
+struct LookTests {
+    /// The contrast of two colours, as WCAG counts it: 1 to 21.
+    private func contrast(_ a: Color, _ b: Color, dark: Bool) -> Double {
+        let with = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
+        func light(_ c: Color) -> Double {
+            var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+            UIColor(c).resolvedColor(with: with).getRed(&r, green: &g, blue: &b, alpha: &a)
+            func line(_ v: CGFloat) -> Double { v <= 0.04045 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * line(r) + 0.7152 * line(g) + 0.0722 * line(b) + 0.05
+        }
+        let (x, y) = (light(a), light(b))
+        return max(x, y) / min(x, y)
+    }
+
+    @Test(arguments: [true, false]) func theColoursStandOut(dark: Bool) {
+        for (name, ink) in [("primary", Look.primary), ("quiet", Look.quiet), ("error", Look.error), ("success", Look.success), ("text", Color.primary)] {
+            #expect(contrast(ink, Look.background, dark: dark) >= 4.5, "\(name) on the background")
+            #expect(contrast(ink, Look.card, dark: dark) >= 4.5, "\(name) on a card")
+        }
+        #expect(contrast(Look.onPrimary, Look.primary, dark: dark) >= 4.5)
+        #expect(contrast(Look.onTonal, Look.tonal, dark: dark) >= 4.5)
+        #expect(contrast(Look.onPicture, .black, dark: dark) >= 4.5)
+        #expect(contrast(Look.background, .primary, dark: dark) >= 4.5, "the message at the bottom")
     }
 }
