@@ -120,17 +120,24 @@ echo one > "$w/tapkvm-hid-bridge-9.8.7-pico.uf2"; echo two > "$w/tapkvm-hid-brid
 out=$(srv) && fail "n) the firmware of another version was taken"
 grep -q "tapkvm-hid-bridge-9.8.7-pico2.uf2 is missing" <<<"$out" || fail "n) the old firmware: $out"
 echo bad > "$w/tapkvm-hid-bridge-9.8.7-pico2.uf2"
-echo licences > "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
+echo licences > "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"; echo "// Version 9.8.7." > "$w/tapkvm-hid-bridge-9.8.7-arduino.ino"
 out=$(srv) && fail "n) a firmware file that fails its check was released"
 grep -q "wrong family" <<<"$out" || fail "n) the bad firmware is not named: $out"
 echo two > "$w/tapkvm-hid-bridge-9.8.7-pico2.uf2"; rm "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
 out=$(srv) && fail "n) a server release without the licences of the firmware was made"
 grep -q "tapkvm-hid-bridge-9.8.7-licenses.txt is missing" <<<"$out" || fail "n) the missing licences are not named: $out"
 echo licences > "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
+rm "$w/tapkvm-hid-bridge-9.8.7-arduino.ino"
+out=$(srv) && fail "n) a server release without the Arduino sketch was made"
+grep -q "tapkvm-hid-bridge-9.8.7-arduino.ino is missing" <<<"$out" || fail "n) the missing sketch is not named: $out"
+echo "// Version 9.8.6." > "$w/tapkvm-hid-bridge-9.8.7-arduino.ino"
+out=$(srv) && fail "n) the sketch of another version was taken"
+grep -q "arduino.ino is not of version 9.8.7" <<<"$out" || fail "n) the old sketch is not named: $out"
+echo "// Version 9.8.7." > "$w/tapkvm-hid-bridge-9.8.7-arduino.ino"
 # The stand-in makes no signature, so `verify` at the end of the build has nothing to refuse.
 out=$(srv) || fail "n) a server release with both files failed: $out"
 r=dist/release/server-9.8.7
-for x in pico.uf2 pico2.uf2 licenses.txt; do cmp -s "$w/tapkvm-hid-bridge-9.8.7-$x" "$r/tapkvm-hid-bridge-9.8.7-$x" || fail "n) the file $x is not in the release"; done
+for x in pico.uf2 pico2.uf2 arduino.ino licenses.txt; do cmp -s "$w/tapkvm-hid-bridge-9.8.7-$x" "$r/tapkvm-hid-bridge-9.8.7-$x" || fail "n) the file $x is not in the release"; done
 [ "$(find "$r" -name '*.uf2' | wc -l)" = 2 ] || fail "n) more firmware than the two files: $(find "$r" -name '*.uf2')"
 [ "$(grep -c '\.uf2$' "$r/SHA256SUMS")" = 2 ] || fail "n) SHA256SUMS does not have the firmware: $(cat "$r/SHA256SUMS")"
 [ "$(jq -r '.artifacts[] | select(.file | endswith(".uf2")) | .kind + ":" + .target' "$r/RELEASE.json" | sort | tr '\n' ' ')" = "firmware:pico firmware:pico2 " ] \
@@ -299,6 +306,7 @@ mkserver() {   # mkserver DIR VERSION-OF-THE-PROGRAM
   dpkg-deb --root-owner-group -b "$w/deb" "$d/tapkvm-server_${SV}_$DA.deb" >/dev/null
   for x in pico pico2; do good_uf2 "$x" "$d/tapkvm-hid-bridge-$SV-$x.uf2"; done
   echo "Redistributions in binary form" > "$d/tapkvm-hid-bridge-$SV-licenses.txt"
+  echo "// Version $SV." > "$d/tapkvm-hid-bridge-$SV-arduino.ino"
   printf '{"release_format":1,"part":"server","version":"%s"}\n' "$SV" > "$d/RELEASE.json"
 }
 mkclient() {   # mkclient DIR VERSION-OF-THE-PROGRAM
@@ -336,6 +344,11 @@ if command -v dpkg-deb >/dev/null; then
   good_uf2 pico2 "$T/h-fw/$b-pico.uf2"; good_uf2 pico "$T/h-fw/$b-pico2.uf2"
   out=$(check "$T/h-fw") && fail "h) two swapped firmware files passed"
   [ "$(grep -c 'wrong family' <<<"$out")" = 2 ] || fail "h) the swapped files are not named: $out"
+  mkserver "$T/h-fw" "$SV"; echo "// Version 1.0.0." > "$T/h-fw/$b-arduino.ino"
+  out=$(check "$T/h-fw") && fail "h) the sketch of another version passed"
+  grep -q "$b-arduino.ino does not say" <<<"$out" || fail "h) the old sketch is not named: $out"
+  rm "$T/h-fw/$b-arduino.ino"; out=$(check "$T/h-fw") && fail "h) a release without the sketch passed"
+  grep -q "no $b-arduino.ino" <<<"$out" || fail "h) the missing sketch is not named: $out"
   # `release.sh verify` of a signed folder. The stand-in for cargo accepts each signature, and
   # gives `uf2` to the real one.
   c="$T/h-cache/rust/cargo/bin"; mkdir -p "$c"
@@ -390,7 +403,7 @@ grep -q "Cargo.lock: tapkvm-android is missing" <<<"$out" || fail "h) the missin
 if command -v dpkg-deb >/dev/null; then
   mkserver "$T/h-server" "$SV"
   joint_of() { # joint_of DIR CLIENT-DIR: the server .deb with the client files of CLIENT-DIR
-    mkdir "$1"; cp "$T/h-server"/*.deb "$T/h-server"/*.uf2 "$T/h-server"/*.txt "$1/"; [ -z "${2:-}" ] || cp "$2"/*.tar.gz "$1/"
+    mkdir "$1"; cp "$T/h-server"/*.deb "$T/h-server"/*.uf2 "$T/h-server"/*.ino "$T/h-server"/*.txt "$1/"; [ -z "${2:-}" ] || cp "$2"/*.tar.gz "$1/"
     printf '{"part":"joint","version":"%s"}\n' "$SV" > "$1/RELEASE.json"
   }
   mkclient "$T/h-good" "$CV"; joint_of "$T/h-joint" "$T/h-good"

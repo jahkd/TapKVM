@@ -113,9 +113,9 @@ dist_check() {
         [ -e "$f" ] || continue
         case "${f##*/}" in
           SHA256SUMS) ;;
-          tapkvm-hid-bridge-*-pico.uf2 | tapkvm-hid-bridge-*-pico2.uf2 | tapkvm-hid-bridge-*-licenses.txt)
+          tapkvm-hid-bridge-*-pico.uf2 | tapkvm-hid-bridge-*-pico2.uf2 | tapkvm-hid-bridge-*-arduino.ino | tapkvm-hid-bridge-*-licenses.txt)
             case "$f" in
-              *"-hid-bridge-${sv:-*}-pico.uf2" | *"-hid-bridge-${sv:-*}-pico2.uf2" | *"-hid-bridge-${sv:-*}-licenses.txt") ;;
+              *"-hid-bridge-${sv:-*}-pico.uf2" | *"-hid-bridge-${sv:-*}-pico2.uf2" | *"-hid-bridge-${sv:-*}-arduino.ino" | *"-hid-bridge-${sv:-*}-licenses.txt") ;;
               *) [ -z "$sv" ] || { echo "dist: $f is not of version $sv (left over from an earlier build?)"; bad=1; } ;;
             esac ;;
           *) echo "dist: $f is outside the layout"; bad=1 ;;

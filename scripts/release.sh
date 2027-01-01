@@ -39,7 +39,7 @@
 #   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Maintenance → Update TapKVM)
 #   tapkvm-server_<v>_<arch>.deb, tapkvm-server-<v>-<rel>.<arch>.rpm
 # and the keyboard-bridge firmware (D202): tapkvm-hid-bridge-<v>-pico.uf2 and -pico2.uf2,
-# with the licence texts of its parts in tapkvm-hid-bridge-<v>-licenses.txt.
+# the sketch for Arduino boards in tapkvm-hid-bridge-<v>-arduino.ino, and the licence texts of its parts in tapkvm-hid-bridge-<v>-licenses.txt.
 # A client release holds, per platform (D144): tapkvm-client_<v>_<arch>.deb,
 #   tapkvm-client-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>.tar.gz,
 #   and the same for older systems (D153, glibc 2.17): tapkvm-client-compat_<v>_<arch>.deb,
@@ -241,12 +241,13 @@ server_files() {
   done
   # The keyboard-bridge firmware (D202): the file for each board, checked again.
   local fw; fw="$(dist_firmware prod)/tapkvm-hid-bridge-$v"
-  for t in pico.uf2 pico2.uf2 licenses.txt; do
+  for t in pico.uf2 pico2.uf2 arduino.ino licenses.txt; do
     [ -f "$fw-$t" ] || die "$fw-$t is missing (scripts/build-firmware.sh makes it)"
   done
   say "keyboard-bridge firmware"
   cargo xtask uf2 check --signed "$fw-pico.uf2" "$fw-pico2.uf2" || die "the firmware is not good: scripts/build-firmware.sh makes it again"
-  cp "$fw-pico.uf2" "$fw-pico2.uf2" "$fw-licenses.txt" "$OUT/"
+  head -1 "$fw-arduino.ino" | grep -qF "Version $v." || die "$fw-arduino.ino is not of version $v: scripts/build-firmware.sh makes it again"
+  cp "$fw-pico.uf2" "$fw-pico2.uf2" "$fw-arduino.ino" "$fw-licenses.txt" "$OUT/"
   say ".deb and .rpm"
   scripts/package.sh deb --part server --out "$OUT"
   scripts/package.sh rpm --part server --out "$OUT"
@@ -322,6 +323,7 @@ seal() {
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
         tapkvm-hid-bridge-*.uf2) kind=firmware; target=${f#tapkvm-hid-bridge-"$v"-}; target=${target%.uf2} ;;
+        tapkvm-hid-bridge-*-arduino.ino) kind=firmware; target=arduino ;;
         tapkvm-hid-bridge-*-licenses.txt) kind=licences ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
         tapkvm-client-*-windows-x64.zip) kind=client; target=windows ;;

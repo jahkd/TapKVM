@@ -144,6 +144,13 @@ if [ "${1:-}" = "--release" ]; then
       elif got=$(cargo xtask uf2 check "$f" 2>&1); then ok
       else bad "$(tail -1 <<<"$got")"; fi
     done
+    # The sketch for Arduino boards is a file of its own from 1.8.0 on.
+    if [ "$(printf '%s\n' "$V" 1.8.0 | sort -V | head -1)" = 1.8.0 ]; then
+      f="$D/tapkvm-hid-bridge-$V-arduino.ino"
+      if [ ! -e "$f" ]; then bad "no tapkvm-hid-bridge-$V-arduino.ino"
+      elif head -1 "$f" | grep -qF "Version $V."; then ok
+      else bad "$f does not say that it is version $V"; fi
+    fi
     # The BSD parts of a UF2 file may be given to others only with their licence text.
     f="$D/tapkvm-hid-bridge-$V-licenses.txt"
     if [ ! -e "$f" ]; then bad "no tapkvm-hid-bridge-$V-licenses.txt"

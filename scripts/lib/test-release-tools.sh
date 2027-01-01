@@ -220,7 +220,8 @@ cat > scripts/build-firmware.sh <<'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} $*" >> "$ARGS"; [ "${1:-}" != --check ] || exit 0
 [ "${1:-}" != --sign ] || { mkdir -p firmware/signed; scripts/lib/version.sh server > firmware/signed/pico.bin; exit 0; }
-mkdir -p dist/prod/firmware; for x in pico.uf2 pico2.uf2 licenses.txt; do echo "$x" > "dist/prod/firmware/tapkvm-hid-bridge-$(scripts/lib/version.sh server)-$x"; done
+mkdir -p dist/prod/firmware; for x in pico.uf2 pico2.uf2 arduino.ino licenses.txt; do echo "$x" > "dist/prod/firmware/tapkvm-hid-bridge-$(scripts/lib/version.sh server)-$x"; done
+echo "// Version $(scripts/lib/version.sh server)." > "dist/prod/firmware/tapkvm-hid-bridge-$(scripts/lib/version.sh server)-arduino.ino"
 STUB
 cat > scripts/build-macos.sh <<'STUB'
 #!/usr/bin/env bash
@@ -243,7 +244,7 @@ q init -q . && q add -A && q commit -qm "Release client 1.9.0" && for t in serve
 q init -q --bare "$T/mac.origin" && q remote add origin "$T/mac.origin" && q push -q origin main --tags
 
 release_files() { # release_files server|client VERSION: the names of a release, without its lists
-  if [ "$1" = server ]; then echo "tapkvm-$2-x86_64-unknown-linux-musl.tapkvmpkg tapkvm-server_$2_amd64.deb tapkvm-server-$2-1.x86_64.rpm tapkvm-hid-bridge-$2-pico.uf2 tapkvm-hid-bridge-$2-pico2.uf2 tapkvm-hid-bridge-$2-licenses.txt"
+  if [ "$1" = server ]; then echo "tapkvm-$2-x86_64-unknown-linux-musl.tapkvmpkg tapkvm-server_$2_amd64.deb tapkvm-server-$2-1.x86_64.rpm tapkvm-hid-bridge-$2-pico.uf2 tapkvm-hid-bridge-$2-pico2.uf2 tapkvm-hid-bridge-$2-arduino.ino tapkvm-hid-bridge-$2-licenses.txt"
   else echo "tapkvm-client_$2_amd64.deb tapkvm-client-$2-1.x86_64.rpm tapkvm-client-$2-linux-x86_64.tar.gz tapkvm-client-$2-windows-x64.zip tapkvm-client-$2-windows-arm64.zip"; fi
 }
 folder() { # folder DIR server|client VERSION COMMIT: the signed folder that the job "cross" makes

@@ -49,7 +49,7 @@ Pico 2 W, the LED is on the wireless chip, which the firmware does not use. Thus
 
 ## Arduino boards
 
-1. Open `firmware/arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino` in the Arduino IDE.
+1. Open `tapkvm-hid-bridge-<version>-arduino.ino` of the [server release](https://github.com/jahkd/TapKVM/releases) in the Arduino IDE. The IDE asks to put it into a folder of the same name. In the source, the file is `firmware/arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino`.
 2. Select the board. On ESP32-S2 and ESP32-S3, set *Tools → USB Mode → USB-OTG (TinyUSB)*.
 3. Upload.
 

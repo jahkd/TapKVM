@@ -4,6 +4,7 @@
 #
 #   dist/prod/firmware/tapkvm-hid-bridge-<version>-pico.uf2    Raspberry Pi Pico (RP2040)
 #   dist/prod/firmware/tapkvm-hid-bridge-<version>-pico2.uf2   Raspberry Pi Pico 2 (RP2350, Arm cores)
+#   dist/prod/firmware/tapkvm-hid-bridge-<version>-arduino.ino  the sketch for Arduino boards, with its version
 #   dist/prod/firmware/SHA256SUMS
 #
 #   scripts/build-firmware.sh                  # the files above
@@ -105,6 +106,8 @@ if [ "$SIGN" = 1 ]; then echo "signed: firmware/signed/ (firmware $VERSION)"; ex
 cargo xtask uf2 check --signed "$T/out"/*.uf2
 # A UF2 file cannot hold the licence texts of its parts, so they are in a file next to it.
 cargo xtask notices --firmware "$T/out/tapkvm-hid-bridge-$VERSION-licenses.txt"
+# The Arduino IDE builds the sketch for the board, so it goes out as its source.
+{ echo "// Version $VERSION. MIT licence, https://github.com/jahkd/TapKVM"; cat firmware/arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino; } > "$T/out/tapkvm-hid-bridge-$VERSION-arduino.ino"
 if [ "$CHECK" = 1 ]; then echo "firmware $VERSION: checked"; exit 0; fi
 
 OUT=$(dist_firmware prod)

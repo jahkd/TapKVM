@@ -44,7 +44,7 @@ echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 : > dist/prod/packages/tapkvm-client-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
 : > dist/dev/packages/tapkvm-server-dev_1.0.14_arm64.deb
 mkdir dist/prod/firmware
-for b in pico.uf2 pico2.uf2 licenses.txt; do echo "$b" > "dist/prod/firmware/tapkvm-hid-bridge-1.0.14-$b"; done
+for b in pico.uf2 pico2.uf2 arduino.ino licenses.txt; do echo "$b" > "dist/prod/firmware/tapkvm-hid-bridge-1.0.14-$b"; done
 (cd dist/prod/firmware && sha256sum -- tapkvm-* > SHA256SUMS)
 out=$(dist_check 1.0.14) || fail "a good layout fails: $out"; ok
 # The server and the clients have their own versions (D190).
@@ -105,7 +105,8 @@ done; ok
 
 # scripts/build-firmware.sh with a stand-in for cargo. The program that it "builds" has the real
 # folder of the project in it, unless the caller maps that folder away.
-B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/firmware/tapkvm-hid-starter" "$B/bin"
+B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/firmware/tapkvm-hid-starter" "$B/firmware/arduino/tapkvm_hid_bridge" "$B/bin"
+echo "// the sketch" > "$B/firmware/arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino"
 cp "$REPO/scripts/build-firmware.sh" "$B/scripts/"; cp "$REPO/scripts/lib/dist.sh" "$B/scripts/lib/"
 # shellcheck disable=SC2016  # the variable expands in the script that this writes
 printf 'export CARGO_HOME=/no/cargo CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/no/target}"\n' > "$B/scripts/rust-env.sh"
@@ -137,8 +138,9 @@ rm "$B/old-firmware"
 # GitHub sets a target folder that is relative to the project (.github/workflows/ci.yml).
 out=$(cd "$B" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR=target bash scripts/build-firmware.sh 2>&1) || fail "the firmware with a relative target folder: $out"; ok
 [ -d "$B/target/thumbv6m-none-eabi" ] && [ ! -e "$B/firmware/tapkvm-hid-bridge/target" ] || fail "the firmware was not built into the target folder of the project"; ok
-[ "$(find "$B/dist/prod/firmware" -type f -printf '%f\n' | LC_ALL=C sort | xargs)" = "SHA256SUMS tapkvm-hid-bridge-1.0.14-licenses.txt tapkvm-hid-bridge-1.0.14-pico.uf2 tapkvm-hid-bridge-1.0.14-pico2.uf2" ] || fail "the files of the firmware: $(ls "$B/dist/prod/firmware")"; ok
+[ "$(find "$B/dist/prod/firmware" -type f -printf '%f\n' | LC_ALL=C sort | xargs)" = "SHA256SUMS tapkvm-hid-bridge-1.0.14-arduino.ino tapkvm-hid-bridge-1.0.14-licenses.txt tapkvm-hid-bridge-1.0.14-pico.uf2 tapkvm-hid-bridge-1.0.14-pico2.uf2" ] || fail "the files of the firmware: $(ls "$B/dist/prod/firmware")"; ok
 (cd "$B" && dist_check 1.0.14) || fail "the firmware folder that the script makes"; ok
+[ "$(head -2 "$B/dist/prod/firmware/tapkvm-hid-bridge-1.0.14-arduino.ino" | cut -c1-18 | xargs)" = "// Version 1.0.14. // the sketch" ] || fail "the sketch has no version in its first line"; ok
 out=$(cd "$T/link/project" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR="$T/fwtarget" bash scripts/build-firmware.sh 2>&1) || fail "the firmware in a folder behind a link: $out"
 ! grep -rqF "$T/real" "$B/dist/prod/firmware" || fail "the firmware has a folder name of this PC in it"; ok
 # scripts/vendor.sh: the config that it writes is also valid in firmware/, so it needs those crates too.
