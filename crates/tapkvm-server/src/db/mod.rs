@@ -39,9 +39,11 @@ mod notices;
 pub use notices::Notice;
 pub(crate) mod migrate;
 mod persistence;
+mod reports;
 pub(crate) use persistence::create_with;
 #[cfg(unix)]
 pub(crate) use persistence::{give_to, owner_for};
+pub use reports::{DeviceReport, KEEP_DAYS, KEEP_SESSIONS};
 mod settings;
 mod users;
 
@@ -116,6 +118,8 @@ pub struct Device {
     pub last_seen: i64,
     pub last_ip: String,
     pub revoked: bool,
+    /// The connections with a report of its stream (D263).
+    pub reports: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -547,6 +551,7 @@ fn row_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
         last_seen: r.get(6)?,
         last_ip: r.get(7)?,
         revoked: r.get::<_, i64>(8)? != 0,
+        reports: r.get(9)?,
     })
 }
 

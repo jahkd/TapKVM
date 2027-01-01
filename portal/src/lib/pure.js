@@ -1057,13 +1057,19 @@ export function clientInfo(answers, asked, agent, cores) {
   };
 }
 
-/** The stream_report message of the last ten seconds (D262). `from` is where it starts, or null,
+/** How long a connection was: 45 s, 12 min, 3 h 5 min. */
+export const connectionLength = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60)
+  return m < 1 ? `${s} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`
+}
+
+/** The stream_report message of the last ten seconds (D262), the first one after six. `from` is where it starts, or null,
  *  and `c` has the counters: bytes, received, shown, dropped, errors. */
 export function streamReport(from, now, share, c, longest = 0) {
   if (!share) return { from: null, report: null };
-  if (!from) return { from: { at: now, c }, report: null };
+  if (!from) return { from: { at: now, c, first: true }, report: null };
   const ms = now - from.at;
-  if (ms < 10_000) return { from, report: null };
+  if (ms < (from.first ? 6_000 : 10_000)) return { from, report: null };
   const n = (k) => Math.max(0, c[k] - from.c[k]);
   return {
     from: { at: now, c },

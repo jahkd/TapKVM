@@ -101,7 +101,10 @@ fn shape(c: &rusqlite::Connection) -> String {
 /// tables. A change of the tables is a new step at the end of `STEPS`, with a new line here.
 #[test]
 fn each_format_of_the_database_has_its_own_number() {
-    const SHAPES: [&str; 1] = ["30866005f90a4eef5b21a874bddc79d1e92bee0f71c79ecbbf775135a8641611"];
+    const SHAPES: [&str; 2] = [
+        "30866005f90a4eef5b21a874bddc79d1e92bee0f71c79ecbbf775135a8641611",
+        "714c49abc3a8d57c47dffa8af903e966db67b8f04f8d4422e8fa23ee1dbe45ed",
+    ];
     let d = crate::testtmp::dir("db-format");
     let _ = std::fs::remove_dir_all(&d);
     let path = d.join("tapkvm.db");

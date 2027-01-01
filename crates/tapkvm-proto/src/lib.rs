@@ -243,8 +243,7 @@ pub enum Control {
     },
 
     /// What runs on the device of this viewer, in words for a person (D259). Sent when the first
-    /// picture shows, and again when one of the texts changes. The server keeps it only while the
-    /// viewer is connected. Ignored by older servers.
+    /// picture shows, and again when one of the texts changes. Ignored by older servers.
     ClientInfo {
         /// The app and its version.
         #[serde(default)]
@@ -258,6 +257,10 @@ pub enum Control {
         /// The choice of the person, and what the video hardware can do.
         #[serde(default)]
         hardware: String,
+        /// The person allowed the box to keep this and the stream reports for a time (D263). Without
+        /// it, the box forgets them at the end of the connection, and also what it kept before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep: bool,
     },
 
     /// The stream of the last ten seconds as this viewer saw it (D262). Ignored by older servers.
@@ -456,13 +459,13 @@ impl Control {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("control serializes")
     }
-    /// Parse a message. Numbers too large for a 32-bit float (`1e39`) would
-    /// become infinity; such messages are refused (found by the random-input test).
     /// The `client_info` to send now, if it is not the one in `told` (D259). Without the consent of the
-    /// person (`share`) nothing goes out. After a withdrawal, one empty message makes the box forget.
+    /// person (`share`) only one empty message goes out for each connection: the person can have
+    /// withdrawn the consent while there was none, and the box then deletes what it kept (D263).
     pub fn client_info(told: &mut Option<Self>, share: bool, now: impl FnOnce() -> Option<Self>) -> Option<Self> {
-        let empty = || Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new() };
-        let next = if share { now() } else { told.is_some().then(empty) };
+        let empty =
+            Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new(), keep: false };
+        let next = if share { now() } else { Some(empty) };
         if next.is_none() || next == *told {
             return None;
         }
@@ -470,6 +473,8 @@ impl Control {
         next
     }
 
+    /// Parse a message. Numbers too large for a 32-bit float (`1e39`) would
+    /// become infinity; such messages are refused (found by the random-input test).
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let c: Self = serde_json::from_str(s)?;
         let finite = match &c {
@@ -564,25 +569,42 @@ mod tests {
 
     #[test]
     fn device_details_need_the_consent_of_the_person() {
-        let info =
-            |playing: &str| Control::ClientInfo { app: "a".into(), system: "s".into(), playing: playing.into(), hardware: "h".into() };
+        let info = |playing: &str| Control::ClientInfo {
+            app: "a".into(),
+            system: "s".into(),
+            playing: playing.into(),
+            hardware: "h".into(),
+            keep: true,
+        };
+        const NOTHING: &str = r#"{"type":"client_info","app":"","system":"","playing":"","hardware":""}"#;
         let mut told = None;
-        assert_eq!(Control::client_info(&mut told, false, || panic!("not even collected")), None);
+        // The box can have reports from before the withdrawal: each connection tells it (D263).
+        let first = Control::client_info(&mut told, false, || panic!("not even collected")).unwrap();
+        assert_eq!(first.to_json(), NOTHING, "no data, only the withdrawal");
+        assert_eq!(Control::client_info(&mut told, false, || panic!("not even collected")), None, "once");
+        let mut told = None;
         assert_eq!(Control::client_info(&mut told, true, || None), None, "no picture yet");
         assert_eq!(Control::client_info(&mut told, true, || Some(info("x"))), Some(info("x")));
         assert_eq!(Control::client_info(&mut told, true, || Some(info("x"))), None, "once");
         assert_eq!(Control::client_info(&mut told, true, || Some(info("y"))), Some(info("y")), "after a change");
         let forget = Control::client_info(&mut told, false, || None).unwrap();
-        assert_eq!(forget.to_json(), r#"{"type":"client_info","app":"","system":"","playing":"","hardware":""}"#);
+        assert_eq!(forget.to_json(), NOTHING);
         assert_eq!(Control::client_info(&mut told, false, || None), None, "once");
         assert_eq!(Control::client_info(&mut told, true, || Some(info("y"))), Some(info("y")), "allowed again");
     }
 
     #[test]
     fn client_info_message() {
-        let c = Control::ClientInfo { app: "TapKVM 1".into(), system: "Linux".into(), playing: "a".into(), hardware: "b".into() };
-        assert_eq!(c.to_json(), r#"{"type":"client_info","app":"TapKVM 1","system":"Linux","playing":"a","hardware":"b"}"#);
+        let c =
+            Control::ClientInfo { app: "TapKVM 1".into(), system: "Linux".into(), playing: "a".into(), hardware: "b".into(), keep: false };
+        assert_eq!(
+            c.to_json(),
+            r#"{"type":"client_info","app":"TapKVM 1","system":"Linux","playing":"a","hardware":"b"}"#,
+            "as 1.7.1 sends it"
+        );
         assert_eq!(Control::from_json(&c.to_json()).unwrap(), c);
+        let kept = r#"{"type":"client_info","app":"a","keep":true}"#;
+        assert!(matches!(Control::from_json(kept).unwrap(), Control::ClientInfo { keep: true, .. }));
         assert!(Control::from_json(r#"{"type":"client_info"}"#).is_ok(), "an app can leave out what it does not know");
     }
 

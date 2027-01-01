@@ -89,6 +89,9 @@ sealed interface Sheet {
     /** Which box opens at the start (D232). */
     data object DefaultBox : Sheet
     data object Sound : Sheet
+
+    /** What the open box can know about this device (D263). */
+    data object ShareDiagnostics : Sheet
     data object StreamQuality : Sheet
     data object MouseType : Sheet
     data object Macros : Sheet
@@ -227,13 +230,24 @@ class AppModel(
     var volume: Int by mutableStateOf(100)
         private set
 
-    /** An admin of the box can see what this device is (D259). Only after the person allows it. */
-    var shareDetails: Boolean by mutableStateOf(prefs.get(SHARE_DETAILS, "") == "yes")
+    /**
+     * An admin of the open box can see what this device is and how the stream plays (D259). Only after
+     * the person allows it, for each box (D263). The choice of 1.7.1 for all boxes does not count.
+     */
+    var shareDetails: Boolean by mutableStateOf(false)
         private set
 
+    private fun shareKey(address: String) = "diagnostics ${addressKey(address)}"
+
+    private fun shareOf(address: String) {
+        shareDetails = prefs.get(shareKey(address), "") == "yes"
+        engine.shareDetails(shareDetails)
+    }
+
     fun chooseShareDetails(on: Boolean) {
+        val v = screen as? Screen.Viewer ?: return
         shareDetails = on
-        prefs.put(SHARE_DETAILS, if (on) "yes" else "")
+        prefs.put(shareKey(v.address), if (on) "yes" else "")
         engine.shareDetails(on)
     }
 
@@ -244,7 +258,6 @@ class AppModel(
 
     init {
         engine.videoDecoding(decoding.name)
-        if (shareDetails) engine.shareDetails(true)
     }
 
     private fun fitKey(address: String) = "fit ${addressKey(address)}"
@@ -752,6 +765,7 @@ class AppModel(
         reopen = null
         if (screen != v) return
         soundOf(v.address)
+        shareOf(v.address)
         val err = engine.open(v.address)
         if (err.isNotEmpty()) {
             note = why(v.address, err)
@@ -838,6 +852,7 @@ class AppModel(
         engine.remove(r.address)
         prefs.put(soundKey(r.address), "")
         prefs.put(fitKey(r.address), "")
+        prefs.put(shareKey(r.address), "")
         if (defaultBox?.address == r.address) chooseDefault(null)
         sheet = null
         note = "Removed ${r.name}."
@@ -852,6 +867,7 @@ class AppModel(
             return
         }
         soundOf(b.address)
+        shareOf(b.address)
         fit = named(prefs.get(fitKey(b.address), prefs.get("fit", "")), Fit.Stretch)
         val err = engine.open(b.address)
         if (err.isNotEmpty()) {

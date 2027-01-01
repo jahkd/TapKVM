@@ -88,7 +88,7 @@ async fn unencrypted_lan_video() {
     assert!(rejected(plain, &tok).await, "single use");
 
     // Nothing about the device of a person over the unencrypted link (D262).
-    let me = Control::ClientInfo { app: "a".into(), system: "b".into(), playing: "c".into(), hardware: "d".into() };
+    let me = Control::ClientInfo { app: "a".into(), system: "b".into(), playing: "c".into(), hardware: "d".into(), keep: false };
     send(&mut ws, me).await;
     send(&mut ws, Control::StreamReport(Default::default())).await;
     send(&mut ws, Control::Ping { t: 5 }).await;

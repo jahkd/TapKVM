@@ -150,6 +150,9 @@ pub struct Profile {
     pub show_stats: bool,
     // ---- sound
     pub audio: bool,
+    /// This box can show and keep what this computer is and how the stream plays (D263). Only after
+    /// the person allows it, for each box. In 1.7.1 there was one choice for all: it does not count.
+    pub share_details: bool,
     /// This server's own volume and mute; `None` = the app-wide ones.
     pub volume: Option<f32>,
     pub muted: Option<bool>,
@@ -178,6 +181,7 @@ impl Default for Profile {
             start_fullscreen: false,
             show_stats: false,
             audio: true,
+            share_details: false,
             volume: None,
             muted: None,
             take_control_on_connect: false,
@@ -206,7 +210,7 @@ impl Profile {
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
     pub fn take_changes(&mut self, from: &Self, to: &Self) {
         take_changes!(self, from, to: Self {
-            allow_unencrypted_video, reconnect, scaling, smooth, start_fullscreen, show_stats, audio, volume, muted,
+            allow_unencrypted_video, reconnect, scaling, smooth, start_fullscreen, show_stats, audio, share_details, volume, muted,
             take_control_on_connect, cursor, invert_scroll, scroll_speed, confirm_power, notes
         });
     }
@@ -263,8 +267,6 @@ pub struct AppPrefs {
     pub show_status_bar: bool,
     #[serde(deserialize_with = "known_or_default")]
     pub video_decoding: VideoDecoding,
-    /// The box can show what this computer is (D259). Only after the person allows it.
-    pub share_details: bool,
 }
 
 impl Default for AppPrefs {
@@ -282,7 +284,6 @@ impl Default for AppPrefs {
             show_toolbar: true,
             show_status_bar: true,
             video_decoding: VideoDecoding::Automatic,
-            share_details: false,
         }
     }
 }
@@ -301,7 +302,7 @@ impl AppPrefs {
     pub fn take_changes(&mut self, from: &Self, to: &Self) {
         take_changes!(self, from, to: Self {
             theme, ui_scale, snapshot_dir, check_updates, update_from_github, update_repo, install_updates,
-            connect_on_start, confirm_close, show_toolbar, show_status_bar, video_decoding, share_details
+            connect_on_start, confirm_close, show_toolbar, show_status_bar, video_decoding
         });
     }
 }
@@ -1383,18 +1384,17 @@ token = "t"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A file from before 1.6.0, and a value of a later version: Automatic.
     #[test]
     fn the_box_gets_device_details_only_after_a_consent() {
-        let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();
-        assert!(!AppPrefs::default().share_details && !read("theme = \"dark\"").share_details);
+        let read = |t: &str| toml::from_str::<Profile>(t).unwrap();
+        assert!(!Profile::default().share_details && !read("audio = true").share_details);
         assert!(read("share_details = true").share_details);
-        let (was, now) = (AppPrefs::default(), AppPrefs { share_details: true, ..Default::default() });
-        let mut other = AppPrefs { theme: Theme::Light, ..Default::default() };
-        other.take_changes(&was, &now);
-        assert!(other.share_details && other.theme == Theme::Light);
+        // The choice of 1.7.1 for all boxes said that the box forgets: each box asks again (D263).
+        let old = "[app]\nshare_details = true\n[[servers]]\nname = \"a\"\naddress = \"a\"\nfingerprint = \"\"\nusername = \"u\"\ntoken = \"t\"\n";
+        assert!(!toml::from_str::<ClientConfig>(old).unwrap().servers[0].profile.share_details);
     }
 
+    /// A file from before 1.6.0, and a value of a later version: Automatic.
     #[test]
     fn video_decoding_is_read_from_every_settings_file() {
         let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();

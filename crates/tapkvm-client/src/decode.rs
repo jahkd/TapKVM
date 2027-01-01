@@ -304,6 +304,7 @@ impl State {
             system: crate::computer::words().into(),
             playing: self.words(),
             hardware: format!("Plays up to {}×{} at {}", c.width, c.height, c.fps),
+            keep: true,
         }
     }
     pub fn message(&self) -> tapkvm_proto::Control {

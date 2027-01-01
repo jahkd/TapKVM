@@ -257,7 +257,7 @@ class ScreenSizesTest {
         val all = listOf(
             "Release control", "Send keys", "Type text", "Type the clipboard", "Macros", "Reset the pointer position", "Gestures", "Power",
             "Save snapshot", "Start recording", "Refresh the picture", "Full screen", "Statistics", "Connection details", "Reconnect",
-            "Picture size", "Stream quality", "Video decoding", "Sound", "Mouse type",
+            "Picture size", "Stream quality", "Video decoding", "Sound", "Mouse type", "Share diagnostics",
         )
         everywhere("more", DEVICES + TIGHT, also = { d ->
             val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()

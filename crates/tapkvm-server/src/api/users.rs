@@ -470,6 +470,20 @@ pub(crate) async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(json!(app.db.list_devices()?)))
 }
 
+/// The stream of a device in its last connections (D263): as [`super::viewer_details`], with a
+/// confirmation and an audit entry, because it is about the device of a person.
+pub(crate) async fn device_reports(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersView)?;
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    crate::keep_reports(&app, true);
+    let list = app.db.device_reports(id)?;
+    audit(&app, &a.username, &ip_of(&addr), "device.reports", &format!("{} of {}", d.name, d.username), "ok");
+    Ok(Json(json!({
+        "user": d.username, "device_name": d.name, "connections": list,
+        "keep_connections": crate::db::KEEP_SESSIONS, "keep_days": crate::db::KEEP_DAYS,
+    })))
+}
+
 pub(crate) async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;

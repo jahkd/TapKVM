@@ -56,6 +56,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | GET | `/api/devices` | users.view |  |  | `list_devices` |
 | DELETE | `/api/devices/{id}` | devices.manage |  |  | `delete_device` |
 | POST | `/api/devices/{id}/rename` | devices.manage |  |  | `rename_device` |
+| POST | `/api/devices/{id}/reports` | users.view | yes |  | `device_reports` |
 | POST | `/api/devices/{id}/revoke` | devices.manage |  |  | `revoke_device` |
 | POST | `/api/elevate` | any signed-in session |  |  | `elevate` |
 | POST | `/api/elevate/drop` | any signed-in session |  |  | `elevate_drop` |

@@ -708,7 +708,10 @@ fn route(
             // Never over the unencrypted link (D262).
             let share = s.share_details && s.conn.encrypted == Some(true);
             if s.connected {
-                if let Some(m) = Control::client_info(&mut described, share, about) {
+                // On the unencrypted link nothing, and that is no withdrawal (D263).
+                if s.conn.encrypted == Some(true)
+                    && let Some(m) = Control::client_info(&mut described, share, about)
+                {
                     let _ = out_tx.send(m);
                 }
                 let counters = tapkvm_proto::report::Counters {
@@ -1359,7 +1362,7 @@ impl TapKvmApp {
     fn pass_on_decoding(&self) {
         use crate::decode::{AUTOMATIC_USES_HARDWARE, Want};
         self.decoding.set(Want::of(self.cfg.app.video_decoding, AUTOMATIC_USES_HARDWARE));
-        self.shared.lock().unwrap().share_details = self.cfg.app.share_details;
+        self.shared.lock().unwrap().share_details = self.current.as_ref().is_some_and(|c| c.profile.share_details);
     }
 
     /// A display that nobody sits at. Out of full screen, a person uses the window.

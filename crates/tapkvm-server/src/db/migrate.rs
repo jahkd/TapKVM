@@ -26,15 +26,32 @@ pub const LATEST: i64 = STEPS.len() as i64;
 const KEEP_COPY: Duration = Duration::from_secs(30 * 86_400);
 
 /// Step 1 is for a new database and for each release up to 1.7.0, whatever tables it has.
-pub const STEPS: &[Step] = &[Step {
-    what: "the tables of 1.0.0 to 1.7.0",
-    sql: TABLES,
-    columns: &[
-        ("users", "totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
-        ("users", "totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
-        ("users", "totp_last_step", "ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0"),
-    ],
-}];
+pub const STEPS: &[Step] = &[
+    Step {
+        what: "the tables of 1.0.0 to 1.7.0",
+        sql: TABLES,
+        columns: &[
+            ("users", "totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
+            ("users", "totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
+            ("users", "totp_last_step", "ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0"),
+        ],
+    },
+    Step { what: "the stream reports of the devices (D263)", sql: DEVICE_REPORTS, columns: &[] },
+];
+
+/// One row for each connection of a device whose person allows it. `started` and `ended`: ms since
+/// 1970. `reports`: how many stream reports came. `body`: JSON, for a person to read.
+const DEVICE_REPORTS: &str = r#"
+CREATE TABLE IF NOT EXISTS device_reports (
+    id        INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    started   INTEGER NOT NULL,
+    ended     INTEGER NOT NULL,
+    reports   INTEGER NOT NULL,
+    body      TEXT NOT NULL,
+    UNIQUE (device_id, started)
+);
+"#;
 
 const TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS users (

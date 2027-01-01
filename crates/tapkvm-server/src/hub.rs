@@ -46,7 +46,7 @@ pub struct StreamStatus {
     pub hint: Option<String>,
 }
 
-/// The device of a viewer in its own words (`client_info`, D259). In memory only, until it leaves.
+/// The device of a viewer in its own words (`client_info`, D259).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct About {
     pub app: String,
@@ -65,6 +65,15 @@ impl About {
         let line = |t: &str| t.chars().filter(|c| !hidden(*c)).take(300).collect::<String>().trim().to_string();
         Self { app: line(app), system: line(system), playing: line(playing), hardware: line(hardware) }
     }
+}
+
+/// For the database, in this order (D263).
+#[derive(Debug, PartialEq)]
+pub enum Keep {
+    /// A connection of this device, with its stream.
+    Save(i64, crate::db::DeviceReport),
+    /// The person does not allow it, or not any more.
+    Forget(i64),
 }
 
 /// How many changes of its details a viewer can send: some at once, then one each 5 seconds.
@@ -104,6 +113,12 @@ pub struct ViewerInfo {
     /// Personal data: never in the list, only for [`Hub::about`].
     #[serde(skip)]
     about: Option<About>,
+    /// The person allows the box to keep this connection (D263). `None`: the app did not say.
+    #[serde(skip)]
+    keep: Option<bool>,
+    /// ms since 1970.
+    #[serde(skip)]
+    started_ms: i64,
     /// Changes of `about` that count, and since when.
     #[serde(skip)]
     about_left: (u32, Instant),
@@ -131,6 +146,19 @@ pub struct ViewerInfo {
 }
 
 impl ViewerInfo {
+    /// This connection for the database: only of a paired device, and only if the person allows it.
+    fn kept(&self) -> Option<Keep> {
+        let (device, about) = (self.device_id?, self.about.as_ref()?);
+        if self.keep != Some(true) {
+            return None;
+        }
+        let mut body = self.reports.as_ref().map(|r| r.summary()).unwrap_or_default();
+        body["about"] = serde_json::to_value(about).ok()?;
+        body["hardware"] = self.decoder.as_ref().is_some_and(|d| d.hardware).into();
+        let reports = self.reports.as_ref().map_or(0, |r| r.count()).into();
+        Some(Keep::Save(device, crate::db::DeviceReport { started: self.started_ms, ended: crate::events::now_ms(), reports, body }))
+    }
+
     /// It cannot play `l`, or did not say that it can.
     fn weak(&self, l: &Level, now: Instant) -> bool {
         !l.is_basic()
@@ -244,6 +272,8 @@ pub struct Hub {
     kvm: broadcast::Sender<()>,
     inner: Mutex<Inner>,
     viewers: Mutex<HashMap<u64, ViewerInfo>>,
+    /// What the database does not have yet ([`Hub::take_kept`]).
+    kept: Mutex<Vec<Keep>>,
     /// How many there are, for a task that waits for that.
     count: watch::Sender<u32>,
     next_id: AtomicU64,
@@ -301,6 +331,7 @@ impl Hub {
                 },
             }),
             viewers: Mutex::new(HashMap::new()),
+            kept: Default::default(),
             count: Default::default(),
             next_id: AtomicU64::new(1), // 0 is no viewer
             clock: Instant::now(),
@@ -573,6 +604,8 @@ impl Hub {
                 client_fps: None,
                 decoder: None,
                 about: None,
+                keep: None,
+                started_ms: crate::events::now_ms(),
                 about_left: (ABOUT_BURST, Instant::now()),
                 reports: None,
                 silent_until: wait.map(|d| self.now() + d),
@@ -628,6 +661,7 @@ impl Hub {
             }
             for id in ids {
                 if let Some(v) = map.remove(&id) {
+                    self.kept.lock().unwrap().extend(v.kept());
                     v.replaced.store(true, Ordering::Relaxed);
                     v.kick.notify_one();
                     gone.push((v.user, v.device_name, v.ip));
@@ -645,7 +679,9 @@ impl Hub {
     }
 
     pub fn unregister(&self, id: u64) {
-        self.viewers.lock().unwrap().remove(&id);
+        if let Some(v) = self.viewers.lock().unwrap().remove(&id) {
+            self.kept.lock().unwrap().extend(v.kept());
+        }
         self.membership.notify_one();
         self.broadcast_status();
     }
@@ -677,9 +713,25 @@ impl Hub {
         changed
     }
 
-    /// Viewer `id` says what its device is.
-    pub fn note_about(&self, id: u64, about: About) {
+    /// What the database must save or delete, in this order. `live`: also the connections of now.
+    pub fn take_kept(&self, live: bool) -> Vec<Keep> {
+        if live {
+            // Under both locks: a withdrawal that comes now is after this in the list.
+            let viewers = self.viewers.lock().unwrap();
+            self.kept.lock().unwrap().extend(viewers.values().filter_map(ViewerInfo::kept));
+        }
+        std::mem::take(&mut *self.kept.lock().unwrap())
+    }
+
+    /// Viewer `id` says what its device is. `keep`: the person allows the box to keep it.
+    pub fn note_about(&self, id: u64, about: About, keep: bool) {
         if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            if v.keep != Some(keep) {
+                v.keep = Some(keep);
+                if let Some(device) = v.device_id.filter(|_| !keep) {
+                    self.kept.lock().unwrap().push(Keep::Forget(device));
+                }
+            }
             // Empty: the person withdrew the consent. That always counts.
             if about == About::default() {
                 (v.about, v.reports) = (None, None);

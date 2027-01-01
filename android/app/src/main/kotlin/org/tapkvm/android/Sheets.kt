@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.FilterCenterFocus
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -154,6 +155,7 @@ private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, di
                 Sheet.PictureSize -> PictureSize(m)
                 Sheet.VideoDecoding -> VideoDecoding(m)
                 Sheet.Sound -> SoundOfBox(m)
+                Sheet.ShareDiagnostics -> ShareDiagnostics(m)
                 Sheet.StreamQuality -> StreamQuality(m)
                 Sheet.MouseType -> MouseType(m)
                 Sheet.Macros -> Macros(m)
@@ -491,7 +493,7 @@ private fun Tile(a: Act, modifier: Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.medium, color = if (on) colors.secondaryContainer else colors.surfaceContainerHighest) {
         val tap = a.on?.let { Modifier.toggleable(value = it, role = Role.Switch, onValueChange = { a.run() }) } ?: Modifier.clickable(onClick = a.run)
         Column(
-            tap.heightIn(min = 68.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            tap.heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -519,12 +521,10 @@ private fun FlowRowScope.ValueRow(icon: ImageVector, label: String, value: Strin
 }
 
 @Composable
-private fun Group(name: String) = Text(
-    name,
-    Modifier.semantics { heading() },
-    style = MaterialTheme.typography.labelLarge,
-    color = MaterialTheme.colorScheme.primary,
-)
+private fun Group(name: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    content()
+}
 
 /** The menu of the open box (D257): actions as tiles, settings as rows with their value. */
 @Composable
@@ -539,8 +539,7 @@ internal fun More(m: AppModel) {
             if (text.isEmpty()) m.say("The clipboard of this phone has no text.") else m.sendText(text)
         }
     }
-    Group("Control")
-    Tiles(buildList {
+    Group("Control") { Tiles(buildList {
         add(Act(if (s.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (s.control) "Release control" else takeLabel(s)) { m.toggleControl() })
         add(Act(Icons.Outlined.KeyboardCommandKey, "Send keys") { m.open(Sheet.Keys) })
         add(Act(Icons.Outlined.TextFields, "Type text") { m.open(Sheet.TypeText) })
@@ -549,10 +548,9 @@ internal fun More(m: AppModel) {
         if (s.control && s.relative) add(Act(Icons.Outlined.FilterCenterFocus, "Reset the pointer position") { m.rehome() })
         add(Act(Icons.Outlined.TouchApp, "Gestures") { m.open(Sheet.Gestures) })
         add(Act(Icons.Outlined.PowerSettingsNew, "Power") { m.open(Sheet.Power) })
-    })
-    Group("Picture and connection")
+    }) }
     val time = s.recording
-    Tiles(listOf(
+    Group("Picture and connection") { Tiles(listOf(
         Act(Icons.Outlined.PhotoCamera, "Save snapshot") { m.snapshot() },
         Act(if (time == null) Icons.Outlined.FiberManualRecord else Icons.Outlined.StopCircle, if (time == null) "Start recording" else "Stop recording", time?.let(::clock)) { m.toggleRecording() },
         Act(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() },
@@ -560,17 +558,17 @@ internal fun More(m: AppModel) {
         Act(Icons.Outlined.QueryStats, "Statistics", on = m.statistics) { m.toggleStatistics() },
         Act(Icons.Outlined.Info, "Connection details") { m.open(Sheet.Details) },
         Act(Icons.Outlined.Sync, "Reconnect") { m.reconnect() },
-    ))
-    Group("Settings of this box")
+    )) }
     // Two columns in a wide sheet: a phone held wide has little height.
-    BoxWithConstraints(Modifier.fillMaxWidth()) { FlowRow(maxItemsInEachRow = if (maxWidth >= 520.dp * LocalDensity.current.fontScale) 2 else 1, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    Group("Settings of this box") { BoxWithConstraints(Modifier.fillMaxWidth()) { FlowRow(maxItemsInEachRow = if (maxWidth >= 520.dp * LocalDensity.current.fontScale) 2 else 1, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         ValueRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
         ValueRow(Icons.Outlined.HighQuality, "Stream quality", s.quality?.let { if (it.auto) "Automatic" else it.levels.getOrNull(it.level) } ?: "Chosen by the box") { m.open(Sheet.StreamQuality) }
         ValueRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
         ValueRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(Sheet.Sound) }
         ValueRow(Icons.Outlined.Mouse, "Mouse type", if (s.relative) "Relative" else "Absolute") { m.open(Sheet.MouseType) }
+        ValueRow(Icons.Outlined.Insights, "Share diagnostics", if (m.shareDetails) "On" else "Off") { m.open(Sheet.ShareDiagnostics) }
         Spacer(Modifier.weight(1f))
-    } }
+    } } }
 }
 
 /** The button that takes control, also from someone else. */
@@ -728,6 +726,19 @@ private fun SoundOfBox(m: AppModel) {
         Text("$shown %", style = MaterialTheme.typography.bodyMedium)
     }
     Toggle(speaker(true), "Mute", m.muted, works) { m.toggleMute() }
+}
+
+/** What the box gets then: each part of `Decoding::about` in the engine (D259), and how long it keeps it (D263). */
+const val SHARED_DETAILS =
+    "An admin of this box can then see the version of this app, the system, the model and the chip. They also see what decodes the video, and what the video hardware can do. " +
+        "The app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture, no names, no addresses and no files. " +
+        "The box keeps the last 10 connections of this device, for 30 days at most. If you turn this off while you are connected, the box deletes them."
+
+@Composable
+private fun ShareDiagnostics(m: AppModel) {
+    Title("Share diagnostics")
+    Toggle(Icons.Outlined.Insights, "Share with this box", m.shareDetails) { m.chooseShareDetails(!m.shareDetails) }
+    Small(SHARED_DETAILS)
 }
 
 /** One of [all], as radio buttons. */

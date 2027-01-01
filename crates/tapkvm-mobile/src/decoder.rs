@@ -66,6 +66,9 @@ impl Choice {
 
 /// Hardware that takes nothing or shows nothing for this long does not work.
 const PATIENCE: Duration = Duration::from_secs(1);
+/// All ways of the hardware together get this many times [`PATIENCE`] for a first picture. Then
+/// software starts with the next keyframe, thus after about 5 seconds (D263).
+const TRIES: u32 = 4;
 
 /// Hardware that keeps two or more pictures back for this long is slower than software.
 const HELD: Duration = Duration::from_secs(3);
@@ -302,6 +305,7 @@ impl Decoding {
             system: crate::app::device().into(),
             playing: playing.into(),
             hardware: format!("{} selected. This device: {hardware}", self.choice().name()),
+            keep: true,
         }
     }
 }
@@ -349,6 +353,8 @@ pub struct Player {
     /// The pictures of this second, for the frame rate.
     second: (Instant, u32),
     patience: Duration,
+    /// Since when the hardware tries to show its first picture, in each way that it has.
+    trying: Option<Instant>,
     /// Since when it keeps two or more pictures back, with the number of the packet then, and how
     /// long it may.
     held: Option<(Instant, u64)>,
@@ -387,6 +393,7 @@ impl Player {
             rgba: Vec::new(),
             second: (Instant::now(), 0),
             patience: PATIENCE,
+            trying: None,
             held: None,
             held_limit: HELD,
         }
@@ -428,6 +435,7 @@ impl Player {
     fn fail(&mut self, why: String) {
         log::warn!("tapkvm: the video hardware is not used any more in this stream: {why}");
         self.failed = Some(why);
+        self.trying = None;
         self.stats().fell_back = true;
         self.active = Active::None;
         self.wants_surface = false;
@@ -484,6 +492,7 @@ impl Player {
                 Place::Ready => {
                     // The old one leaves the surface first.
                     self.active = Active::None;
+                    self.trying.get_or_insert_with(Instant::now);
                     match self.sink.open(&c.name, &s, c.way) {
                         Ok(dec) => {
                             self.held = None;
@@ -643,7 +652,7 @@ impl Player {
             let before = self.decoding.permits_hardware(self.choice) && self.failed.is_none();
             let now = self.decoding.hardware().is_some();
             self.choice = choice;
-            (self.failed, self.before) = (None, None);
+            (self.failed, self.before, self.trying) = (None, None, None);
             if !now && !matches!(self.active, Active::Hardware(_)) {
                 // Software plays already, and goes on.
                 self.wants_surface = false;
@@ -680,7 +689,9 @@ impl Player {
             Ok(None) => {
                 // One or two pictures kept back while the box sends nothing are no failure.
                 // The first picture through memory can take longer: the system makes room for it.
-                let patience = if p.shown || p.way == Way::Surface { self.patience } else { self.patience * 2 };
+                // But not if the ways before it used up the time.
+                let time = self.trying.is_none_or(|t| t.elapsed() < self.patience * TRIES);
+                let patience = if p.shown || p.way == Way::Surface || !time { self.patience } else { self.patience * 2 };
                 let late = p.waiting.front().is_some_and(|(_, t)| t.elapsed() > patience);
                 if late && (!p.shown || p.waiting.len() > 2) {
                     let more = p.dec.way().map(|w| format!(" ({w})")).unwrap_or_default();
@@ -702,6 +713,7 @@ impl Player {
             log::info!("tapkvm: decoder {}", s.decoder);
         }
         p.shown = true;
+        self.trying = None;
         let mut took = Duration::ZERO;
         while let Some((_, t)) = p.waiting.pop_front_if(|(n, _)| *n <= shown.packet) {
             took = t.elapsed();

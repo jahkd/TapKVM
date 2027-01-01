@@ -219,9 +219,11 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 In kiosk mode, TapKVM is the Home app. This is not a lock: a person at the tablet can open the settings of Android and other apps. A tablet without a screen lock shows the default box to each person near it. Sign it in with an account that can only do what the tablet needs.
 
-**Device details of a viewer (D259):** an app or the preview tells the box what its device is only if the person there allows it. The switch is off by default, and its text lists what goes out. An admin with `users.view` sees the details after a confirmation (elevated mode), and each look is audited. The box keeps them in memory until the viewer disconnects. They are not in the database, the logs, a backup or the diagnostics bundle.
+**Diagnostics of a device (D259, D263):** an app or the preview tells the box what its device is only if the person there allows it. Each box has its own switch. It is off by default, and its text lists what goes out and how long the box keeps it. An admin with `users.view` sees the details after a confirmation (elevated mode), and each look is audited (`viewer.details`, `device.reports`). The audit entry has no part of the details.
 
-**Stream reports (D262):** with the same consent, the app sends numbers about its stream each ten seconds. The box takes one each 8 seconds at most and keeps 60. It refuses values that cannot be, and more data than it sent to this viewer. No stream, level or permission depends on them. They go only over encrypted connections, also through remote access.
+The box keeps the last 10 connections of a device for 30 days at most, in its database. They go with the device and with its account. When the person turns the switch off, the box deletes them and records it (`device.reports_deleted`). A backup that was made before still has them. They have no picture, no address and no keystrokes. The details of apps of 1.7.1 and of the preview stay only in memory.
+
+**Stream reports (D262):** with the same consent, the app sends numbers about its stream after six seconds and then each ten. The box takes one each 8 seconds at most and keeps 60. It refuses values that cannot be, and more data than it sent to this viewer. No stream, level or permission depends on them. They go only over encrypted connections, also through remote access.
 
 **Restart of the box from the apps (D198):** *Postpone* goes only over TLS. The box checks the right again for each request (D197).
 

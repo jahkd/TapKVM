@@ -40,6 +40,7 @@ struct SheetBody: View {
         case .more: MoreSheet(m: m)
         case .typeText: TypeTextSheet(m: m)
         case .sound: SoundSheet(m: m)
+        case .shareDiagnostics: ShareDiagnosticsSheet(m: m)
         case .details: DetailsSheet(m: m)
         case .gestures: GesturesSheet(m: m)
         case .streamQuality: QualitySheet(m: m)
@@ -383,6 +384,7 @@ private struct MoreSheet: View {
             ValueRow("cpu", "Video decoding", m.decoding.rawValue) { m.open(.videoDecoding) }
             ValueRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(.sound) }
             ValueRow("computermouse", "Mouse type", s.relative ? "Relative" : "Absolute") { m.open(.mouseType) }
+            ValueRow("waveform.path.ecg", "Share diagnostics", m.shareDetails ? "On" : "Off") { m.open(.shareDiagnostics) }
         }
     }
 }
@@ -404,6 +406,19 @@ private struct TypeTextSheet: View {
             Button("Send") { m.sendText(text) }.buttonStyle(Filled()).disabled(text.isEmpty)
             Button("Cancel") { m.closeSheet() }.buttonStyle(Outlined())
         }
+    }
+}
+
+/// What the box gets then: each part of `Decoding::about` in the engine (D259), and how long it keeps it (D263).
+let sharedDetails = "An admin of this box can then see the version of this app, the system and the model. They also see what decodes the video, and what the video hardware can do. The app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture, no names, no addresses and no files. The box keeps the last 10 connections of this device, for 30 days at most. If you turn this off while you are connected, the box deletes them."
+
+private struct ShareDiagnosticsSheet: View {
+    let m: AppModel
+
+    var body: some View {
+        Title("Share diagnostics")
+        Toggle("Share with this box", isOn: Binding(get: { m.shareDetails }, set: m.chooseShareDetails)).frame(minHeight: 48)
+        Small(sharedDetails)
     }
 }
 

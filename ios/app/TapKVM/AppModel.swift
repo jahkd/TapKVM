@@ -95,7 +95,7 @@ enum Sheet: Equatable {
     case pair(Pairing)
     case edit(Edit)
     case remove(address: String, name: String)
-    case add, scan, more, keys, typeText, pictureSize, videoDecoding, sound, streamQuality, mouseType, macros, power, details, gestures
+    case add, scan, more, keys, typeText, pictureSize, videoDecoding, sound, shareDiagnostics, streamQuality, mouseType, macros, power, details, gestures
     case page(Page)
     case confirm(PageConfirm)
     case ask(Question)
@@ -148,8 +148,9 @@ final class AppModel {
     private(set) var theme: Theme
     private(set) var fit: Fit
     private(set) var decoding: Decoding
-    /// An admin of the box can see what this device is (D259). Only after the person allows it.
-    private(set) var shareDetails: Bool
+    /// An admin of the open box can see what this device is and how the stream plays (D259). Only after
+    /// the person allows it, for each box (D263). The choice of 1.7.1 for all boxes does not count.
+    private(set) var shareDetails = false
     private(set) var statistics = false
     private(set) var fullScreen = false
     private(set) var dock = false
@@ -186,9 +187,7 @@ final class AppModel {
         theme = Theme(rawValue: prefs.get("theme")) ?? .auto
         fit = Fit(rawValue: prefs.get("fit")) ?? .stretch
         decoding = Decoding(rawValue: prefs.get("decoding")) ?? .automatic
-        shareDetails = prefs.get("share-details") == "yes"
         engine.ask("videoDecoding", ["choice": decoding.rawValue])
-        if shareDetails { engine.ask("shareDetails", ["on": true]) }
     }
 
     /// A call that waits on the network, away from the main thread.
@@ -447,6 +446,7 @@ final class AppModel {
         engine.ask("remove", ["address": address])
         prefs.put("sound " + addressKey(address), "")
         prefs.put("fit " + addressKey(address), "")
+        prefs.put("diagnostics " + addressKey(address), "")
         if defaultBox?.address == address { chooseDefault(nil) }
         show(nil)
         note = "Removed \(name)."
@@ -458,6 +458,7 @@ final class AppModel {
     func open(_ b: SavedBox) {
         if !b.signedIn { return show(.signIn(SignIn(address: b.address, name: b.name))) }
         soundOf(b.address)
+        shareOf(b.address)
         fit = Fit(rawValue: prefs.get("fit " + addressKey(b.address))) ?? Fit(rawValue: prefs.get("fit")) ?? .stretch
         let err = engine.ask("open", ["address": b.address])
         if !err.isEmpty {
@@ -788,6 +789,7 @@ final class AppModel {
         reopen = nil
         if screen != was { return }
         soundOf(address)
+        shareOf(address)
         let err = engine.ask("open", ["address": address])
         if err.isEmpty {
             stream = StreamInfo()
@@ -902,9 +904,15 @@ final class AppModel {
         prefs.put("theme", t.rawValue)
     }
 
+    private func shareOf(_ address: String) {
+        shareDetails = prefs.get("diagnostics " + addressKey(address)) == "yes"
+        engine.ask("shareDetails", ["on": shareDetails])
+    }
+
     func chooseShareDetails(_ on: Bool) {
+        guard let a = screen.watching else { return }
         shareDetails = on
-        prefs.put("share-details", on ? "yes" : "")
+        prefs.put("diagnostics " + addressKey(a), on ? "yes" : "")
         engine.ask("shareDetails", ["on": on])
     }
 

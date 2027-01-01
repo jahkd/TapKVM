@@ -409,6 +409,20 @@ class ScreensTest {
     }
 
     @Test
+    fun theOpenBoxHasItsSwitchForDiagnostics() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Share diagnostics").performScrollTo().performClick()
+        rule.onNodeWithText("the last 10 connections", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Share with this box").performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.runOnIdle { assertEquals("shareDetails true", e.calls.last { it.startsWith("shareDetails") }) }
+    }
+
+    @Test
     fun aRecordingStartsAndStopsInTheMenuAndItsTimeShows() {
         e.boxes = SIGNED_IN
         m.poll()

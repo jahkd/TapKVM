@@ -87,7 +87,7 @@ describe('the picture', () => {
     expect(told()[1]).toEqual({ type: 'client_info' }) // the box forgets it
     expect(localStorage.getItem('tapkvm-share-details')).toBe('')
   })
-  it('sends a report each ten seconds, only if the person allows it', async () => {
+  it('sends a report after six seconds and then each ten, only if the person allows it', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
     try {
       const s = await playing()
@@ -96,13 +96,17 @@ describe('the picture', () => {
       play(15)
       expect(reports()).toEqual([])
       await w.get('#pv-share').setValue(true)
-      play(11)
+      play(7)
       expect(reports()).toHaveLength(1)
-      expect(reports()[0]).toMatchObject({ seconds: 10, received: 20, shown: 20, dropped: 0, errors: 0, width: 1920, height: 1080, longest_gap_ms: 500 })
+      expect(reports()[0]).toMatchObject({ seconds: 6, received: 12, shown: 12, dropped: 0, errors: 0, width: 1920, height: 1080, longest_gap_ms: 500 })
       expect(reports()[0].kbps).toBe(0) // 20 bytes twice a second
+      play(9)
+      expect(reports()).toHaveLength(1)
+      play(1)
+      expect(reports()[1]).toMatchObject({ seconds: 10, received: 20 })
       await w.get('#pv-share').setValue(false)
       play(21)
-      expect(reports()).toHaveLength(1)
+      expect(reports()).toHaveLength(2)
     } finally { vi.useRealTimers() }
   })
   it('ignores a packet that is not from TapKVM', async () => {

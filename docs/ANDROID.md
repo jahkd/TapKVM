@@ -136,7 +136,8 @@ These items work:
   - If the hardware shows no picture on the surface, the app takes the pictures
     from its memory (D249).
   - OpenH264 takes over when the hardware gives an error, gives no picture for
-    1 second on both ways, or gives a wrong size. It also takes over when the hardware
+    1 second on both ways, or gives a wrong size. All ways together have about
+    5 seconds (D263). It also takes over when the hardware
     keeps two or more pictures back for 3 seconds. This occurs only for a stream
     that software can play: up to 1080p30, or 720p60. The app says this one time.
   - The app does not wait for the video hardware. A decoder that does not open
@@ -206,6 +207,10 @@ These items work:
   - If another app starts to play, or if you pull out the headphones, the app
     mutes the box and says why. Your choice for the box does not change.
   - The app stops the music of the phone only when the box sends sound.
+- **Share diagnostics (D259, D263):** *More*, *Share diagnostics*. Each box has its own switch, and it is off by default. If you
+  turn it on, an admin of the box can see the version of the app, the system, the model and the chip. They also see what
+  decodes the video, and why. The app also sends numbers about the stream, and no picture (D262). The box keeps the last 10
+  connections for 30 days. It deletes them when you turn the switch off.
 - **A real keyboard and mouse (D233):** in control, the mouse moves the pointer
   of the source, with its five buttons and its wheel. The keys go to the source
   by their places, so the keyboard layout of the source applies. A held key stays
@@ -324,9 +329,6 @@ scripts/build-android.sh --ui-tests   # the Compose screen tests on a running em
 The script runs cargo-ndk for the engine, then Gradle offline for the app,
 then apksigner.
 
-  The switch *Share device details with the box* is off by default. If you turn it on, an admin of the box can see the
-  version of the app, the system, the model and the chip. They also see what decodes the video, and why (D259).
-  Each ten seconds, the app also sends numbers about the stream, and no picture (D262).
 - **Setup:** `--setup` installs into `~/.cache/tapkvm/android/sdk` and shows
   Google's SDK licences for you to accept. It also downloads Gradle's files
   into `$TAPKVM_CACHE/gradle`. If you already have an SDK, the script uses it

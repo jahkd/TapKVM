@@ -458,6 +458,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/devices", get(list_devices))
         .route("/api/devices/{id}/revoke", post(revoke_device))
         .route("/api/devices/{id}/rename", post(rename_device))
+        .route("/api/devices/{id}/reports", post(device_reports))
         .route("/api/devices/{id}", delete(delete_device))
         .route("/api/events", get(events))
         .route("/api/events/live", get(events_live))

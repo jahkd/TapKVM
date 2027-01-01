@@ -82,7 +82,7 @@ describe('dashboard', () => {
     closeDialogs()
     const dialog = mount(ViewerDialog, { props: { first, again } })
     const text = dialog.text()
-    expect(dialog.get('#vd-table tbody').text()).toContain('25 of 30')
+    expect(dialog.get('.vd-table tbody').text()).toContain('25 of 30')
     for (const part of ['too slow', '4.1 Mbps', '4.2 Mbps', '31.0 ms, software']) expect(text).toContain(part)
     await dialog.get('#vd-refresh').trigger('click')
     await flushPromises()

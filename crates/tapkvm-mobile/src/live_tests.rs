@@ -18,6 +18,17 @@ fn parse(reply: Option<String>) -> Control {
     serde_json::from_str(&r).unwrap_or_else(|e| panic!("{r} is not a protocol message: {e}"))
 }
 
+/// The next message of the phone, but not the one that says "no diagnostics" in each stream (D263).
+/// `device_details_go_to_the_box_only_with_consent` looks at that one.
+fn heard(ws: &mut crate::fake_server::Ws) -> Option<Control> {
+    loop {
+        match crate::fake_server::recv(ws) {
+            Some(Control::ClientInfo { app, .. }) if app.is_empty() => {}
+            other => return other,
+        }
+    }
+}
+
 /// An address is read as the desktop client reads it (`tapkvm_proto::normalize_address`):
 /// a pasted `https://` link, a port, an IPv6 address with or without brackets.
 #[test]
@@ -340,7 +351,7 @@ fn the_password_goes_only_to_the_pinned_box() {
 /// answered, control asked for, and the box's reason when it ends the stream.
 #[test]
 fn the_stream_plays_from_a_stand_in_box() {
-    use crate::fake_server::{frame, greet, recv, send, until_closed};
+    use crate::fake_server::{frame, greet, send, until_closed};
     let (got_tx, got) = std::sync::mpsc::channel::<Control>();
     let key = h264_keyframe(64, 48);
     let s = Server::start(move |r| {
@@ -362,7 +373,7 @@ fn the_stream_plays_from_a_stand_in_box() {
             frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
             frame(ws, MediaKind::Audio, 0, 1, 0, &[1, 2, 3]);
             for _ in 0..3 {
-                if let Some(c) = recv(ws) {
+                if let Some(c) = heard(ws) {
                     got_tx.send(c).unwrap();
                 }
             }
@@ -436,7 +447,7 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
             // Give the decoder time, then the next picture carries the news to the stream.
             std::thread::sleep(Duration::from_millis(500));
             frame(ws, MediaKind::Video, 0, 2, 4, &[0, 0, 0, 1, 0x41, 0x9a]);
-            if let Some(c) = recv(ws) {
+            if let Some(c) = heard(ws) {
                 got_tx.send(c).unwrap();
             }
             let _ = ws.close(None);
@@ -475,7 +486,7 @@ fn the_pictures_since_the_last_keyframe_wait_for_the_decoder() {
             }
             send(ws, &Control::Ping { t: 1 });
             // The answer comes after the last picture went to the queue.
-            got_tx.send(recv(ws)).unwrap();
+            got_tx.send(heard(ws)).unwrap();
             if n.fetch_add(1, Ordering::SeqCst) > 0 {
                 until_closed(ws);
             }
@@ -1022,7 +1033,7 @@ fn a_lost_connection_ends_the_countdown() {
 #[test]
 fn the_box_hears_what_this_phone_decodes() {
     use crate::decoder::{Hardware, HwError, Place, Screen};
-    use crate::fake_server::{frame, recv, send, until_closed};
+    use crate::fake_server::{frame, send, until_closed};
     struct Broken;
     impl Screen for Broken {
         fn draw(&self, _: &Frame) {}
@@ -1042,11 +1053,11 @@ fn the_box_hears_what_this_phone_decodes() {
         let (got_tx, key) = (got_tx.clone(), key.clone());
         Reply::ws(move |ws| {
             crate::fake_server::greet(ws, "1.6.0");
-            got_tx.send(recv(ws).unwrap()).unwrap();
+            got_tx.send(heard(ws).unwrap()).unwrap();
             frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
-            got_tx.send(recv(ws).unwrap()).unwrap();
+            got_tx.send(heard(ws).unwrap()).unwrap();
             send(ws, &Control::Ping { t: 7 });
-            got_tx.send(recv(ws).unwrap()).unwrap();
+            got_tx.send(heard(ws).unwrap()).unwrap();
             until_closed(ws);
         })
     });
@@ -1107,8 +1118,10 @@ fn device_details_go_to_the_box_only_with_consent() {
     };
     step();
     wait_for("the picture", || lv.frame.lock().unwrap().is_some());
+    let (_, app, playing) = got.recv_timeout(Duration::from_secs(10)).expect("a withdrawal from before");
+    assert_eq!((app.as_str(), playing.as_str()), ("", ""), "no data without the consent");
     step();
-    assert!(got.try_recv().is_err(), "nothing without the consent");
+    assert!(got.try_recv().is_err(), "once");
     decoding.share.store(true, Ordering::Relaxed);
     step();
     let (_, app, playing) = got.recv_timeout(Duration::from_secs(10)).expect("the details");
@@ -1121,7 +1134,7 @@ fn device_details_go_to_the_box_only_with_consent() {
     assert_eq!((app.as_str(), playing.as_str()), ("", ""), "the box forgets them");
 }
 
-/// Each ten seconds, and only with the consent (D262).
+/// Each ten seconds, the first after six (D263), and only with the consent (D262).
 #[test]
 fn a_stream_report_goes_to_the_box_each_ten_seconds() {
     use crate::fake_server::{frame, greet, recv, until_closed};
@@ -1136,7 +1149,7 @@ fn a_stream_report_goes_to_the_box_each_ten_seconds() {
             Reply::ws(move |ws| {
                 greet(ws, "1.7.1");
                 assert!(matches!(recv(ws), Some(Control::DecoderInfo { .. })));
-                for t in 0..112 {
+                for t in 0..75 {
                     frame(ws, MediaKind::Video, flags::KEYFRAME, 1, t, &key);
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -1164,7 +1177,7 @@ fn a_stream_report_goes_to_the_box_each_ten_seconds() {
         let got = run(true);
         assert_eq!(got.len(), 1, "{got:?}");
         let r = got[0];
-        assert!((50..=110).contains(&r.received) && r.shown > 0 && r.shown <= r.received + 2, "{r:?}");
+        assert!((30..=70).contains(&r.received) && r.shown > 0 && r.shown <= r.received + 2, "{r:?}");
         assert!((r.width, r.height) == (64, 48) && r.decode_ms > 0.0 && r.longest_gap_ms >= 90, "{r:?}");
         assert!(silent.join().unwrap().is_empty(), "nothing without the consent");
     });

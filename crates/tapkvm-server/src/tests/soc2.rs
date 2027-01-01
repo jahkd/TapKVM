@@ -536,6 +536,7 @@ const CLI_READS: &[&str] = &[
     "board",
     "writable-paths",
     "admin status",
+    "admin device reports",
     "admin user list",
     "admin totp status",
     "admin device list",

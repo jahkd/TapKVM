@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 
 /// The time of one report.
 pub const EACH: Duration = Duration::from_secs(10);
+/// The first one comes sooner, for a short visit (D263). A phone knows by then if its video
+/// hardware works: it uses software after about 5 seconds.
+pub const FIRST: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,6 +50,8 @@ pub struct Meter {
     from: Option<(Instant, Counters)>,
     last_packet: Option<Instant>,
     longest: Duration,
+    /// The first report is out.
+    begun: bool,
 }
 
 impl Meter {
@@ -61,7 +66,7 @@ impl Meter {
     /// the size, the decoding time and the buffer. A time before the consent is in no report.
     pub fn report(&mut self, now: Instant, share: bool, c: Counters) -> Option<StreamReport> {
         if !share {
-            (self.from, self.longest) = (None, Duration::ZERO);
+            (self.from, self.longest, self.begun) = (None, Duration::ZERO, false);
             return None;
         }
         let Some((t, was)) = self.from else {
@@ -69,9 +74,10 @@ impl Meter {
             return None;
         };
         let time = now.saturating_duration_since(t);
-        if time < EACH {
+        if time < if self.begun { EACH } else { FIRST } {
             return None;
         }
+        self.begun = true;
         // Nothing came until now: this gap has no end yet.
         let open = self.last_packet.map_or(time, |p| now.saturating_duration_since(p)).min(time);
         let gap = self.longest.max(open);
@@ -110,16 +116,21 @@ mod tests {
             m.packet(at(3000 + i * 100));
             assert_eq!(m.report(at(3000 + i * 100), true, c(100 + i)), None);
         }
-        m.packet(at(8700));
-        m.packet(at(12_990));
-        let r = m.report(at(13_000), true, c(400)).unwrap();
+        let r = m.report(at(9000), true, c(220)).expect("the first one after six seconds");
+        assert_eq!((r.seconds, r.received, r.kbps, r.longest_gap_ms), (6.0, 120, 1600, 1000));
+        m.packet(at(9500));
+        m.packet(at(13_790));
+        assert_eq!(m.report(at(18_999), true, c(500)), None, "then one each ten seconds");
+        m.packet(at(18_990));
+        let r = m.report(at(19_000), true, c(520)).unwrap();
         assert_eq!((r.seconds, r.received, r.shown, r.dropped, r.sound_gaps), (10.0, 300, 300, 30, 0));
-        assert_eq!((r.kbps, r.longest_gap_ms), (2400, 4290));
-        assert_eq!(m.report(at(13_001), true, c(400)), None, "one each ten seconds");
-        let r = m.report(at(23_000), true, c(400)).unwrap();
+        assert_eq!((r.kbps, r.longest_gap_ms), (2400, 5200));
+        assert_eq!(m.report(at(19_001), true, c(520)), None);
+        let r = m.report(at(29_000), true, c(520)).unwrap();
         assert_eq!((r.kbps, r.received, r.longest_gap_ms), (0, 0, 10_000), "nothing came");
         assert_eq!(m.report(at(40_000), false, c(900)), None);
         assert_eq!(m.report(at(50_000), true, c(950)), None, "after a pause it starts again");
+        assert_eq!(m.report(at(56_000), true, c(950)).unwrap().seconds, 6.0);
     }
 
     /// A phone that connects again can start its counters at 0.

@@ -12,7 +12,11 @@ use tapkvm_proto::StreamReport;
 
 /// The apps send one each 10 seconds. What comes faster does not count.
 const LEAST: Duration = Duration::from_secs(8);
+/// The first one comes after 6 seconds (D263).
+const LEAST_FIRST: Duration = Duration::from_secs(4);
 const KEEP: usize = 60;
+/// How many stay after the viewer left.
+const KEEP_LAST: usize = 12;
 /// The findings are about the last minute.
 const LOOK_AT: usize = 6;
 
@@ -36,9 +40,87 @@ pub struct Finding {
     pub text: String,
 }
 
+/// Some reports together.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+struct Sum {
+    count: u32,
+    seconds: f64,
+    received: u64,
+    shown: u64,
+    dropped: u64,
+    errors: u64,
+    sound_gaps: u64,
+    longest_gap_ms: u32,
+    /// Of all pictures, in ms.
+    decode_ms: f64,
+}
+
+impl Sum {
+    fn add(&mut self, r: &StreamReport) {
+        let (was, now) = (self.received as f64, f64::from(r.received));
+        if was + now > 0.0 {
+            self.decode_ms = (self.decode_ms * was + f64::from(r.decode_ms) * now) / (was + now);
+        }
+        self.count += 1;
+        self.seconds += f64::from(r.seconds);
+        self.received += u64::from(r.received);
+        self.shown += u64::from(r.shown);
+        self.dropped += u64::from(r.dropped);
+        self.errors += u64::from(r.errors);
+        self.sound_gaps += u64::from(r.sound_gaps);
+        self.longest_gap_ms = self.longest_gap_ms.max(r.longest_gap_ms);
+    }
+
+    /// The faults in `time` (words), the worst first. One line if all is well.
+    fn judge(&self, time: &str, refused: u32, hardware: bool) -> Vec<Finding> {
+        let mut out = vec![];
+        let mut warn = |text: String| out.push(Finding { level: "warn", text });
+        if refused > 0 {
+            warn(format!("{refused} reports had numbers that cannot be right. Do not trust this viewer's report."));
+        }
+        if self.count == 0 {
+            return out;
+        }
+        if self.received == 0 {
+            warn(format!("No pictures came in {time}. Look at the HDMI input and at the network."));
+        } else if self.shown == 0 {
+            warn("Pictures came, but the device showed none. Try software decoding in the app.".into());
+        }
+        if self.received > 0 && self.longest_gap_ms >= 1000 {
+            warn(format!(
+                "The video stopped for {:.1} seconds. Look at the network of the device.",
+                f64::from(self.longest_gap_ms) / 1000.0
+            ));
+        }
+        if self.received > 0 && self.dropped * 20 > self.received {
+            let how =
+                if hardware { "Select a lower quality level." } else { "Use hardware decoding in the app, or a lower quality level." };
+            warn(format!("The device is too slow: it left out {} % of the pictures. {how}", (self.dropped * 100 / self.received).min(100)));
+        } else if self.received > 0 && self.decode_ms * self.received as f64 / self.seconds > 900.0 && !hardware {
+            warn(format!(
+                "Decoding needs almost all of the time of the processor ({:.0} ms for each picture). Use hardware decoding in the app.",
+                self.decode_ms
+            ));
+        }
+        if self.errors > 0 {
+            warn(format!("The decoder refused {} pictures. Packets can be lost, or the decoder has a fault.", self.errors));
+        }
+        // Three in a minute. In a long connection, one each minute.
+        if self.sound_gaps >= 3 && self.sound_gaps as f64 * 60.0 >= self.seconds {
+            warn(format!("The sound stopped {} times. Look at the network of the device.", self.sound_gaps));
+        }
+        if out.is_empty() {
+            out.push(Finding { level: "ok", text: "The stream plays well.".into() });
+        }
+        out
+    }
+}
+
 #[derive(Debug)]
 pub struct Reports {
     list: VecDeque<Snapshot>,
+    /// Each report that passed the checks.
+    all: Sum,
     /// Reports with numbers that cannot be.
     refused: u32,
     last: Instant,
@@ -48,13 +130,13 @@ pub struct Reports {
 impl Reports {
     /// For a viewer that got `sent` bytes up to now.
     pub fn new(now: Instant, sent: u64) -> Self {
-        Self { list: VecDeque::new(), refused: 0, last: now, sent }
+        Self { list: VecDeque::new(), all: Sum::default(), refused: 0, last: now, sent }
     }
 
     /// Check and keep a report. `sent`: the bytes that the box sent to this viewer since the start.
     pub fn add(&mut self, r: &StreamReport, now: Instant, at: i64, sent: u64, hardware: bool) -> bool {
         let time = now.saturating_duration_since(self.last);
-        if time < LEAST {
+        if time < if self.all.count + self.refused == 0 { LEAST_FIRST } else { LEAST } {
             return false;
         }
         let bytes = sent.saturating_sub(self.sent);
@@ -67,58 +149,31 @@ impl Reports {
             self.list.pop_front();
         }
         let sent_kbps = (bytes as f64 * 8.0 / 1000.0 / time.as_secs_f64()).min(u32::MAX.into()) as u32;
+        self.all.add(r);
         self.list.push_back(Snapshot { at, report: *r, sent_kbps, hardware });
         true
     }
 
     /// What the last minute says, the worst first. One line if all is well.
     pub fn findings(&self) -> Vec<Finding> {
-        let last: Vec<&Snapshot> = self.list.iter().rev().take(LOOK_AT).collect();
-        let mut out = vec![];
-        let mut warn = |text: String| out.push(Finding { level: "warn", text });
-        if self.refused > 0 {
-            warn(format!("{} reports had numbers that cannot be right. Do not trust this viewer's report.", self.refused));
-        }
-        let Some(newest) = last.first() else {
-            return out;
-        };
-        let sum = |f: fn(&StreamReport) -> u32| last.iter().map(|s| u64::from(f(&s.report))).sum::<u64>();
-        let seconds: f32 = last.iter().map(|s| s.report.seconds).sum();
-        let (received, shown, dropped) = (sum(|r| r.received), sum(|r| r.shown), sum(|r| r.dropped));
-        if received == 0 {
-            warn("No pictures came in the last minute. Look at the HDMI input and at the network.".into());
-        } else if shown == 0 {
-            warn("Pictures came, but the device showed none. Try software decoding in the app.".into());
-        }
-        let gap = last.iter().map(|s| s.report.longest_gap_ms).max().unwrap_or(0);
-        if received > 0 && gap >= 1000 {
-            warn(format!("The video stopped for {:.1} seconds. Look at the network of the device.", gap as f32 / 1000.0));
-        }
-        if received > 0 && dropped * 20 > received {
-            let how = if newest.hardware {
-                "Select a lower quality level."
-            } else {
-                "Use hardware decoding in the app, or a lower quality level."
-            };
-            warn(format!("The device is too slow: it left out {} % of the pictures. {how}", (dropped * 100 / received).min(100)));
-        } else if received > 0 && newest.report.decode_ms * received as f32 / seconds > 900.0 && !newest.hardware {
-            warn(format!(
-                "Decoding needs almost all of the time of the processor ({:.0} ms for each picture). Use hardware decoding in the app.",
-                newest.report.decode_ms
-            ));
-        }
-        let errors = sum(|r| r.errors);
-        if errors > 0 {
-            warn(format!("The decoder refused {errors} pictures. Packets can be lost, or the decoder has a fault."));
-        }
-        let gaps = sum(|r| r.sound_gaps);
-        if gaps >= 3 {
-            warn(format!("The sound stopped {gaps} times. Look at the network of the device."));
-        }
-        if out.is_empty() {
-            out.push(Finding { level: "ok", text: "The stream plays well.".into() });
-        }
-        out
+        let mut last = Sum::default();
+        self.list.iter().rev().take(LOOK_AT).for_each(|s| last.add(&s.report));
+        last.judge("the last minute", self.refused, self.list.back().is_some_and(|s| s.hardware))
+    }
+
+    /// The whole connection, to keep it (D263): the sums with what they say, and the last two minutes.
+    pub fn summary(&self) -> serde_json::Value {
+        let hardware = self.list.back().is_some_and(|s| s.hardware);
+        serde_json::json!({
+            "findings": self.all.judge("this connection", self.refused, hardware),
+            "total": self.all,
+            "snapshots": self.list.iter().rev().take(KEEP_LAST).collect::<Vec<_>>(),
+            "refused": self.refused,
+        })
+    }
+
+    pub fn count(&self) -> u32 {
+        self.all.count
     }
 
     pub fn json(&self) -> serde_json::Value {
@@ -175,6 +230,18 @@ mod tests {
         with(list, hardware).findings().iter().map(|f| format!("{}: {}", f.level, f.text)).collect::<Vec<_>>().join("\n")
     }
 
+    /// The first one comes after six seconds, the next ones each ten.
+    #[test]
+    fn the_first_report_comes_sooner() {
+        let t = Instant::now();
+        let mut r = Reports::new(t, 0);
+        let first = StreamReport { seconds: 6.0, received: 180, shown: 180, ..GOOD };
+        assert!(!r.add(&first, t + Duration::from_secs(3), 0, EACH, true));
+        assert!(r.add(&first, t + Duration::from_secs(6), 0, EACH, true));
+        assert!(!r.add(&GOOD, t + Duration::from_secs(12), 0, EACH * 2, true));
+        assert!(r.add(&GOOD, t + Duration::from_secs(16), 0, EACH * 2, true));
+    }
+
     #[test]
     fn a_good_stream_has_one_line() {
         assert_eq!(says(&[GOOD; 6], true), "ok: The stream plays well.");
@@ -202,6 +269,28 @@ mod tests {
         assert_eq!(says(&old, false), "ok: The stream plays well.", "only the last minute counts");
     }
 
+    /// A fault at the start of a long connection is not in the last minute, but it is in the summary.
+    #[test]
+    fn the_summary_is_about_the_whole_connection() {
+        let mut list = vec![StreamReport { longest_gap_ms: 4000, ..GOOD }];
+        list.extend([GOOD; 99]);
+        let r = with(&list, true);
+        assert_eq!(r.findings()[0].text, "The stream plays well.");
+        let s = r.summary();
+        assert_eq!(s["findings"][0]["text"], "The video stopped for 4.0 seconds. Look at the network of the device.", "{s}");
+        assert_eq!((&s["total"]["count"], &s["total"]["received"], &s["total"]["seconds"]), (&100.into(), &30_000.into(), &1000.0.into()));
+        assert!((s["total"]["decode_ms"].as_f64().unwrap() - 6.0).abs() < 0.01);
+        assert_eq!(s["snapshots"].as_array().unwrap().len(), KEEP_LAST);
+        assert_eq!(s["snapshots"][0]["at"], 100, "the newest first");
+        assert!(s.to_string().len() < 6000, "{}", s.to_string().len());
+        // Three sound gaps in an hour are not a fault. One each minute is.
+        let gaps = |n: u32| {
+            let list: Vec<_> = (0..360).map(|i| StreamReport { sound_gaps: (i < n).into(), ..GOOD }).collect();
+            with(&list, true).summary()["findings"][0]["level"] == "warn"
+        };
+        assert!(!gaps(3) && gaps(60));
+    }
+
     /// A viewer that lies, or that sends as fast as it can.
     #[test]
     fn false_and_fast_reports_do_not_count() {
@@ -226,7 +315,7 @@ mod tests {
         let t = Instant::now();
         let mut r = Reports::new(t, 0);
         let kept = (1..=100_000u64).filter(|i| r.add(&GOOD, t + Duration::from_millis(*i), 0, i * 500, true)).count();
-        assert_eq!((kept, r.refused), (12, 0), "100 seconds, a thousand each second");
+        assert_eq!((kept, r.refused), (12, 1), "100 seconds, a thousand each second. The first says 10 s after 4");
         let many = with(&[GOOD; 500], true);
         assert_eq!(many.list.len(), KEEP);
         assert_eq!(many.list.back().unwrap().at, 500, "the newest stay");

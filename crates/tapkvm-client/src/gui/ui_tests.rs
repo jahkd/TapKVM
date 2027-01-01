@@ -287,6 +287,7 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
                 "Picture",
                 "Sound",
                 "Keyboard and mouse",
+                "Diagnostics",
                 "Notes",
                 "Forget this server…",
             ],

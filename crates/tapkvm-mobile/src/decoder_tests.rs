@@ -27,6 +27,8 @@ struct Plan {
     /// It keeps this many packets back.
     holds: usize,
     size: Option<(u32, u32)>,
+    /// It takes this long to open.
+    slow: Duration,
 }
 
 #[derive(Default)]
@@ -130,6 +132,7 @@ impl Screen for Phone {
             st.place = None;
             return Err(HwError::Gone);
         }
+        std::thread::sleep(st.plan.slow);
         st.opened.push((name.to_string(), s.width, s.height));
         st.open_now += 1;
         st.ways.push(way);
@@ -969,6 +972,25 @@ fn a_device_that_had_wrong_colours_starts_in_memory() {
         r.send(true, &key(64, 48));
         assert_eq!(r.phone.0.lock().unwrap().ways, [way], "{caps}");
     }
+}
+
+/// All ways together have one limit (D263): slow ones do not add up to seven seconds without a picture.
+#[test]
+fn software_comes_soon_when_every_way_is_slow() {
+    let mojo = CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder");
+    let mut r = rig(Phone::with(Plan { silent: true, slow: Duration::from_millis(50), ..Default::default() }), &mojo);
+    r.p.patience = Duration::from_millis(100);
+    r.send(true, &key(64, 48));
+    std::thread::sleep(Duration::from_millis(250)); // the first way had its time
+    r.p.tick();
+    assert!(r.asks_for_key() && !r.stats().fell_back);
+    std::thread::sleep(Duration::from_millis(60)); // the box sends the keyframe
+    r.send(true, &key(64, 48));
+    std::thread::sleep(Duration::from_millis(120));
+    r.p.tick();
+    assert!(r.stats().fell_back, "the second way has the rest of the time, not twice as much again");
+    r.send(true, &key(64, 48));
+    assert_eq!(r.phone.s().drawn, [(64, 48)]);
 }
 
 /// FydeOS (D249): its decoder gave no picture in memory. Each way gets its turn, then software.

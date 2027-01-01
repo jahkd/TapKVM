@@ -946,6 +946,31 @@ fn absorb(app: &App) {
     if let Err(e) = app.db.flush_last_seen(&seen) {
         eprintln!("last_seen update failed: {e}");
     }
+    keep_reports(app, false);
+}
+
+/// The stream reports of the devices that left, into the database (D263). `live`: also of the
+/// devices that are connected now.
+pub(crate) fn keep_reports(app: &App, live: bool) {
+    // One at a time: a withdrawal must not run before a save that was in front of it.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for k in app.hub.take_kept(live) {
+        let r = match &k {
+            hub::Keep::Save(device, r) => app.db.save_device_report(*device, r),
+            hub::Keep::Forget(device) => app.db.forget_device_reports(*device).map(|n| {
+                if n > 0 {
+                    let d = app.db.device(*device).ok().flatten();
+                    let name = d.map_or(format!("#{device}"), |d| format!("{} of {}", d.name, d.username));
+                    let what = format!("{name}: {n} connections, the person there does not allow it");
+                    api::audit(app, "system", "-", "device.reports_deleted", &what, "ok");
+                }
+            }),
+        };
+        if let Err(e) = r {
+            tracing::warn!("the report of a device was not saved: {e:#}");
+        }
+    }
 }
 
 /// The hourly deletion of old logs, and its line in the job history.
@@ -972,6 +997,9 @@ fn prune_logs(app: &App, trusted: bool, now: i64) {
 /// Verified flush to the SD card (D31); records the outcome for the dashboard.
 fn flush(app: &App, why: &str) {
     absorb(app);
+    if why == "shutdown" {
+        keep_reports(app, true);
+    }
     let t = Instant::now();
     let r = app.db.flush();
     // The Jobs page shows the last save (D100).
@@ -1160,6 +1188,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     prune_mono = Some(Instant::now());
                     let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
                     prune_logs(&app, trusted, now);
+                    // A connection of days is not lost with the power.
+                    keep_reports(&app, true);
                 }
                 // Intervals from Settings → Storage (D52), within safe limits.
                 let st = crate::storage::StorageSettings::load(&app);

@@ -167,6 +167,7 @@ After system updates, the box can need a restart (D197). A bar above the picture
 | Picture | How this window shows the picture (what the box sends is in **View → Stream quality**). Stretch to window (default, D133), fit to window, fill (crop) or actual size (1:1). Smooth or sharp when resized. Start in fullscreen. Statistics |
 | Sound | Play the sound of this server. Its own volume and mute instead of those of the app. While the box sends no sound (HDMI sound off, or nothing connected), these three settings show off and you cannot use them. Your choice comes back with the sound (D134) |
 | Keyboard and mouse | Take control when the picture shows. The pointer shown over the picture (small cross, arrow, hidden). Scroll speed and direction. Ask before a power action or Ctrl+Alt+Del |
+| Diagnostics | *Share diagnostics with this box*, off by default (D263). The admin of the box can then see the app, the system and the decoder of this computer, and how well the stream plays. The box keeps the last 10 connections for 30 days. It deletes them when you turn this off |
 
 ### Preferences
 
@@ -181,7 +182,6 @@ File → Preferences has the settings of the app on this computer:
 - the name of this device as the box shows it. The default is the name of the computer and a short mark, for example `office-pc (7f3a)`. Each installation makes its own mark one time. The box takes two devices of one user with the same name as one device, and revokes them together. Devices that are signed in keep the name that the box knows
 - video decoding: *Automatic*, *Hardware* or *Software* (see [Video decoding](#video-decoding))
 - the snapshots folder (when you set it, recordings go there too)
-- *Share device details with the box* (*Diagnostics*, off by default, D259). The admin of the box can then see the app, the system and the decoder of this computer, and how well the stream plays (D262)
 - updates (see [Updates](#updates)).
 
 The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use *Open the admin page* in the ⋯ menu of the box.

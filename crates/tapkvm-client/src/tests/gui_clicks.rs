@@ -1106,8 +1106,18 @@ fn a_servers_settings_dialog_page_by_page() {
     w.click(&mut a, "Keyboard and mouse");
     w.click(&mut a, "Small cross");
     w.click(&mut a, "Arrow");
+    // The consent is for this box only, and it works at once (D263).
+    let p = w.click(&mut a, "Diagnostics");
+    for part in ["last 10 connections of this device", "the box deletes them"] {
+        assert!(p.has(part), "{}", p.all());
+    }
+    assert!(!a.shared.lock().unwrap().share_details);
+    w.click(&mut a, "Share diagnostics with this box");
     w.click(&mut a, "Save");
     assert!(a.dialog.is_none());
+    w.frames(&mut a, 2);
+    assert!(a.shared.lock().unwrap().share_details);
+    assert_eq!(a.cfg.servers.iter().filter(|s| s.profile.share_details).count(), 1, "no other box");
     let p = a.profile();
     assert_eq!((p.scaling, p.cursor, p.muted), (Scaling::Fit, crate::config::LocalCursor::Arrow, Some(true)));
     // The box sends no sound: its sound page says so.

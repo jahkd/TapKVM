@@ -4,7 +4,8 @@ import AccessDialog from '@/components/AccessDialog.vue'
 import DataTable from '@/components/DataTable.vue'
 import PageForm from '@/components/PageForm.vue'
 import PairingDialog from '@/components/PairingDialog.vue'
-import { withRisk } from '@/lib/actions'
+import ReportsDialog from '@/components/ReportsDialog.vue'
+import { ensureElevated, withRisk } from '@/lib/actions'
 import { api, post } from '@/lib/api'
 import { openDialog } from '@/lib/ask'
 import { ask } from '@/lib/ask-fields'
@@ -99,6 +100,11 @@ const revokeDevice = guard(async (d: any) => {
   await post(`/api/devices/${d.id}/revoke`)
   await reload()
 })
+/** The last connections of a device: the box asks for the code first and records who looked (D263). */
+const showReports = guard(async (d: any) => {
+  await ensureElevated()
+  await openDialog(ReportsDialog, { data: await post(`/api/devices/${d.id}/reports`) }).catch(() => {})
+})
 const dropDevice = guard(async (d: any) => { if (await removeDevice(d, HELPERS)) await reload() })
 </script>
 
@@ -135,7 +141,7 @@ const dropDevice = guard(async (d: any) => { if (await removeDevice(d, HELPERS))
       <h2>Devices</h2>
       <p class="muted">Apps that signed in. Revoking a device disconnects it and invalidates its token.</p>
       <DataTable id="devices-table" fold="wide" :heads="['Device', 'Platform', 'User', 'Last seen', 'Last IP', '']" :count="devices.data.value?.length ?? 0" :state="devices.state.value" :error="devices.error.value" empty="No devices yet. Add a client and sign in from the app.">
-        <tr v-for="d in devices.data.value" :key="d.id"><td>{{ d.name }} <span v-if="d.revoked" class="chip err">revoked</span></td><td>{{ d.platform }}</td><td>{{ d.username }}</td><td>{{ fmtTime(d.last_seen) }}</td><td class="mono">{{ d.last_ip }}</td><td class="actions"><template v-if="devicesToo"><button class="btn btn-sm" type="button" @click="renameDevice(d)">Rename</button><button v-if="!d.revoked" class="btn btn-sm btn-danger" type="button" @click="revokeDevice(d)">Revoke</button><button class="btn btn-sm" type="button" @click="dropDevice(d)">Remove</button></template></td></tr>
+        <tr v-for="d in devices.data.value" :key="d.id"><td>{{ d.name }} <span v-if="d.revoked" class="chip err">revoked</span></td><td>{{ d.platform }}</td><td>{{ d.username }}</td><td>{{ fmtTime(d.last_seen) }}</td><td class="mono">{{ d.last_ip }}</td><td class="actions"><button v-if="d.reports" class="btn btn-sm device-reports" type="button" @click="showReports(d)">Diagnostics</button><template v-if="devicesToo"><button class="btn btn-sm" type="button" @click="renameDevice(d)">Rename</button><button v-if="!d.revoked" class="btn btn-sm btn-danger" type="button" @click="revokeDevice(d)">Revoke</button><button class="btn btn-sm" type="button" @click="dropDevice(d)">Remove</button></template></td></tr>
       </DataTable>
     </div>
   </div>

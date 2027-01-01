@@ -27,7 +27,7 @@ sudo tapkvm-server admin user groups alice operator,viewer  # set her groups (na
 sudo tapkvm-server admin user disable bob | enable bob | logout bob
 sudo tapkvm-server admin totp status alice
 sudo tapkvm-server admin totp reset alice                   # lost authenticator
-sudo tapkvm-server admin device list | device revoke 7
+sudo tapkvm-server admin device list | device revoke 7 | device reports 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
 sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
 sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)

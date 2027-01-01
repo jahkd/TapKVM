@@ -180,7 +180,8 @@ impl Db {
         Ok(self
             .c()
             .query_row(
-                "SELECT d.id, d.user_id, u.username, d.name, d.platform, d.created, d.last_seen, d.last_ip, d.revoked
+                "SELECT d.id, d.user_id, u.username, d.name, d.platform, d.created, d.last_seen, d.last_ip, d.revoked,
+                    (SELECT count(*) FROM device_reports r WHERE r.device_id = d.id)
                  FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id=?1",
                 [id],
                 row_device,
@@ -191,7 +192,8 @@ impl Db {
     pub fn list_devices(&self) -> Result<Vec<Device>> {
         let c = self.c();
         let mut st = c.prepare(
-            "SELECT d.id, d.user_id, u.username, d.name, d.platform, d.created, d.last_seen, d.last_ip, d.revoked
+            "SELECT d.id, d.user_id, u.username, d.name, d.platform, d.created, d.last_seen, d.last_ip, d.revoked,
+                    (SELECT count(*) FROM device_reports r WHERE r.device_id = d.id)
              FROM devices d JOIN users u ON u.id = d.user_id ORDER BY d.revoked, d.last_seen DESC",
         )?;
         let v = st.query_map([], row_device)?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -368,6 +370,7 @@ impl Db {
             return Ok(None);
         }
         c.execute("DELETE FROM sessions WHERE expires <= ?1", [now])?;
+        c.execute("DELETE FROM device_reports WHERE ended < ?1", [(now - KEEP_DAYS * 86_400) * 1000])?;
         let cutoff_ms = (now - retention_days as i64 * 86_400) * 1000;
         c.execute("DELETE FROM events WHERE ts < ?1", [cutoff_ms])?;
         c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;

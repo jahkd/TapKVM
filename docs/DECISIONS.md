@@ -4102,3 +4102,23 @@ The details of D259 say what decodes. They do not say if the stream plays well.
 | Too many messages | no limit; **one report each 8 seconds, 60 in memory, and 10 changes of the details at once** | More does not count. A message has 64 KB at most, as before | A viewer must not fill the memory |
 | What the box does with it | change the quality level; **only show it** | The last minute in words with advice, and the last two minutes in a table | False numbers then harm nobody |
 | The way | each connection; **only encrypted ones** | The private network with TLS, and remote access: there, the TLS of the app is inside the tunnel. On the unencrypted link (D62) the apps send nothing, and the box ignores it | It is about the device of a person |
+
+## D263 — The box keeps the diagnostics of a device, and each box has its own switch (2027-01-01)
+
+Most visits to a box are short. The details of D259 and the reports of D262 were only in memory, so nothing was left when an admin looked later. The first report came after ten seconds, and many visits ended before it.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the switch is | one for the app; **one for each box** | *Share diagnostics* in the settings of the box, off by default | A person can trust one box and not another |
+| The choice of 1.7.1 | use it for all boxes; **ask again** | The old choice does not count | Its text said that the box forgets the details |
+| How long (replaces D259 and D262) | only in memory; **the last 10 connections of each device, 30 days at most** | The table `device_reports`, about 5 KB for a connection | A fault of yesterday stays visible, and the table stays small |
+| A short connection | keep each one; **keep only the newest one without a report** | Many short visits do not push out the connections that say something | The ten places are for data |
+| What stays | each report; **the sums, the faults in words and the last 12 reports** | No picture, no address and no keystrokes | It answers what was wrong |
+| The end of the consent | only stop; **stop and delete** | The box deletes the connections when the person turns the switch off. Without a connection, it deletes them at the next one: each stream says if sharing is off | The person decides, also later |
+| Apps of 1.7.1 | keep their details too; **only show them live** | `client_info` has the field `keep`, which only newer apps send | Their text promised it |
+| Who can look | `users.view`; **`users.view` and a confirmation** | *Clients & users*, *Devices*, *Diagnostics*. The audit trail has `device.reports` for each look, and `device.reports_deleted` | As D259 |
+| The first report | after ten seconds; **after six** | Then one each ten seconds | It includes the change to software, which comes sooner now |
+
+**The video hardware has about 5 seconds.** A phone with two ways through memory needed about 7 seconds until software started: one second for the first decoder to open, two seconds for each way, and the waits for a keyframe. Now all ways together have 4 seconds for the first picture, and software starts with the next keyframe. The first way keeps its two seconds, so hardware that only starts slowly is still used.
+
+The live preview of the admin page has no device, so its details are never kept.

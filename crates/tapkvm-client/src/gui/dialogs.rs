@@ -69,8 +69,8 @@ pub struct ShownPrefs {
     pub default: Option<String>,
 }
 
-/// What the box gets with *Share device details* (D259): each part of `State::about`.
-const SHARED_DETAILS: &str = "An admin of the box can then see the version of this app, the system and the processor. They also see what decodes the video, and what the video hardware can do. Each ten seconds, the app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture. It has no names, addresses or files. The box forgets it when you disconnect.";
+/// What the box gets with *Share diagnostics* (D259, D263): each part of `State::about`.
+const SHARED_DETAILS: &str = "An admin of this box can then see the version of this app, the system and the processor. They also see what decodes the video, and what the video hardware can do. The app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture, no names, no addresses and no files. The box keeps the last 10 connections of this device, for 30 days at most. If you turn this off while you are connected, the box deletes them.";
 
 /// The values of *Video decoding* with their texts. Automatic depends on the system.
 fn decoding_choices(automatic_uses_hardware: bool) -> [(VideoDecoding, &'static str, &'static str); 3] {
@@ -130,7 +130,7 @@ enum Outcome {
 }
 
 /// The pages of a server's settings.
-pub const SERVER_TABS: [&str; 5] = ["Server", "Connection", "Picture", "Sound", "Keyboard and mouse"];
+pub const SERVER_TABS: [&str; 6] = ["Server", "Connection", "Picture", "Sound", "Keyboard and mouse", "Diagnostics"];
 
 /// The question before a saved box is forgotten.
 pub(super) fn forget_question(name: &str, address: &str) -> Dialog {
@@ -675,15 +675,6 @@ impl TapKvmApp {
                 });
                 ui.end_row();
             });
-            heading(ui, "Diagnostics");
-            super::look::form(ui, "pref-diag", 6.0, |ui| {
-                super::look::no_name(ui);
-                ui.checkbox(&mut draft.share_details, "Share device details with the box");
-                ui.end_row();
-                super::look::no_name(ui);
-                ui.add(egui::Label::new(egui::RichText::new(SHARED_DETAILS).small()).wrap());
-                ui.end_row();
-            });
         });
         if let Some(on) = kiosk {
             // The address: a name can have a space, and a rename does not change the address.
@@ -834,6 +825,10 @@ impl TapKvmApp {
                 draft.volume = None;
                 draft.muted = None;
             }
+            }
+            if tab == 5 {
+            ui.checkbox(&mut draft.share_details, "Share diagnostics with this box");
+            ui.add(egui::Label::new(egui::RichText::new(SHARED_DETAILS).weak()).wrap());
             }
             if tab == 4 {
             ui.checkbox(&mut draft.take_control_on_connect, "Take control as soon as the picture is there (when nobody else has it)");

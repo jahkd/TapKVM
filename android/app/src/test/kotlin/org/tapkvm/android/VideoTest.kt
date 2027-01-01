@@ -82,19 +82,37 @@ class VideoTest {
 
     @Test
     fun theBoxGetsDeviceDetailsOnlyAfterAConsent() {
-        val e = FakeEngine()
         val prefs = MapPrefs()
+        prefs.put("share-details", "yes") // the one switch of 1.7.1 promised that the box forgets
+        val e = FakeEngine().also { it.boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"},{"name":"den","address":"192.0.2.6:443","signedIn":true,"tunnel":false,"status":"online"}]""" }
         val m = AppModel(e, AtOnce, prefs)
-        assertFalse(m.shareDetails)
-        assertFalse(e.calls.any { "shareDetails" in it })
+        fun told() = e.calls.last { it.startsWith("shareDetails") }
+        m.poll()
         m.chooseShareDetails(true)
-        assertEquals("shareDetails true", e.calls.last())
-        val next = FakeEngine()
-        assertTrue(AppModel(next, AtOnce, prefs).shareDetails)
-        assertTrue("a new start tells it too", "shareDetails true" in next.calls)
-        m.chooseShareDetails(false)
-        assertEquals("the box forgets them", "shareDetails false", e.calls.last())
-        assertFalse(AppModel(FakeEngine(), AtOnce, prefs).shareDetails)
+        assertFalse("no box is open", m.shareDetails)
+        m.open(m.boxes[0])
+        assertFalse(m.shareDetails)
+        assertEquals("shareDetails false", told())
+        m.chooseShareDetails(true)
+        assertEquals("shareDetails true", told())
+        m.back()
+        m.open(m.boxes[1])
+        assertEquals("the other box has its own", "shareDetails false", told())
+        m.back()
+        val next = FakeEngine().also { it.boxes = e.boxes }
+        val again = AppModel(next, AtOnce, prefs)
+        again.poll()
+        again.open(again.boxes[0])
+        assertTrue(again.shareDetails)
+        assertTrue("before the stream opens", next.calls.indexOf("shareDetails true") < next.calls.indexOfFirst { it.startsWith("open ") })
+        again.chooseShareDetails(false)
+        assertEquals("the box deletes them", "shareDetails false", next.calls.last())
+        again.chooseShareDetails(true)
+        again.back()
+        again.open(Sheet.Remove(again.boxes[0].address, again.boxes[0].name))
+        again.remove()
+        again.open(again.boxes[0])
+        assertFalse("a box that comes back asks again", again.shareDetails)
     }
 
     @Test

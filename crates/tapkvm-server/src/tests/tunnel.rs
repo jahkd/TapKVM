@@ -157,7 +157,13 @@ async fn details_and_reports_come_through_the_tunnel() {
         }
     };
     wait(&mut ws, |c| matches!(c, Control::AuthOk { .. })).await;
-    let me = Control::ClientInfo { app: "TapKVM".into(), system: "Android 14".into(), playing: "OpenH264".into(), hardware: "none".into() };
+    let me = Control::ClientInfo {
+        app: "TapKVM".into(),
+        system: "Android 14".into(),
+        playing: "OpenH264".into(),
+        hardware: "none".into(),
+        keep: false,
+    };
     for c in [me, Control::StreamReport(StreamReport { seconds: 10.0, ..Default::default() }), Control::Ping { t: 3 }] {
         ws.send(text(c)).await.unwrap();
     }
@@ -165,7 +171,7 @@ async fn details_and_reports_come_through_the_tunnel() {
     let id = app.hub.viewers_json()[0]["id"].as_u64().unwrap();
     assert_eq!(app.hub.about(id).unwrap().system, "Android 14");
     let r = app.hub.reports(id).expect("the box takes reports from this viewer");
-    assert_eq!(r["snapshots"], serde_json::json!([]), "one in the first 8 seconds does not count");
+    assert_eq!(r["snapshots"], serde_json::json!([]), "one in the first seconds does not count");
 }
 
 /// A tunnelled client is its real (Cloudflare-reported) address, never local:

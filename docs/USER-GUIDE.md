@@ -620,17 +620,21 @@ The picture stops for a moment when the light stream starts. *Dashboard → Conn
 shows who gets which stream, and why. Recordings always use the main stream.
 
 *Details* shows the device of a viewer: the app, the system and the model, what decodes the video, and why it is not the
-hardware. The button appears only if the person at the device allows it with *Share device details with the box*.
-- Android, iPhone and iPad: *Settings*, *Diagnostics*.
-- Desktop app: *File*, *Preferences*, *Diagnostics*.
+hardware. The button appears only if the person at the device allows it with *Share diagnostics*. Each box has its own switch:
+- Android, iPhone and iPad: open the box, then *More*, *Share diagnostics*.
+- Desktop app: *Server settings*, *Diagnostics*.
 - Admin page: *share device details* in the live preview.
 
-The same window shows how the stream plays there. The app sends numbers each ten seconds, and the box checks them. *Check*
-names a fault with an advice, for example a device that is too slow or a network that stops. The table has the last two
-minutes. It works in your network and through remote access, always encrypted.
+The same window shows how the stream plays there. The app sends numbers after six seconds and then each ten seconds, and the
+box checks them. *Check* names a fault with an advice, for example a device that is too slow or a network that stops. The
+table has the last two minutes. It works in your network and through remote access, always encrypted.
 
-TapKVM asks for your code or password first, and the audit trail records each look. The box forgets the details when the
-viewer disconnects.
+**After the device left**, open *Clients & users*, *Devices* and select *Diagnostics*. The box keeps the last 10 connections
+of each device for 30 days. It deletes them when the person turns *Share diagnostics* off. If the device is not connected
+then, the box deletes them at its next connection. On the command line, use `sudo tapkvm-server admin device reports <id>`.
+
+TapKVM asks for your code or password first, and the audit trail records each look. An app of version 1.7.1 and the live
+preview are not kept: the box forgets their details when they disconnect.
 
 *Video encoder* selects the part of the box that makes the video:
 - *Automatic* is correct for most boxes. It uses the first encoder that works.

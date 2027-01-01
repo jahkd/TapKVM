@@ -552,6 +552,7 @@ async fn the_details_of_a_viewer_need_elevation_and_leave_an_audit_entry() {
         system: "Android 14, secret-model".into(),
         playing: playing.into(),
         hardware: "x".repeat(5000),
+        keep: false,
     };
     send(&mut ws, Control::Ping { t: 6 }).await;
     while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 6 }) {}
@@ -579,7 +580,8 @@ async fn the_details_of_a_viewer_need_elevation_and_leave_an_audit_entry() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].target.contains("tablet") && !rows[0].target.contains("secret-model"), "{rows:?}");
 
-    let nothing = Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new() };
+    let nothing =
+        Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new(), keep: false };
     send(&mut ws, nothing).await;
     send(&mut ws, Control::Ping { t: 8 }).await;
     while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 8 }) {}
@@ -601,6 +603,79 @@ async fn the_details_of_a_viewer_need_elevation_and_leave_an_audit_entry() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(a.post(&path, json!({})).await.status, S::NOT_FOUND, "gone with the connection");
+}
+
+/// The box keeps a connection only if the person allows it, and deletes it after a withdrawal,
+/// also one from a time without a connection (D263).
+#[tokio::test]
+async fn the_reports_of_a_device_stay_only_with_the_consent() {
+    use axum::http::StatusCode as S;
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let token = device_token(&app, "tablet").await;
+    let id = app.db.list_devices().unwrap().into_iter().find(|d| d.name == "tablet").unwrap().id;
+    let info = |keep: bool| Control::ClientInfo {
+        app: "TapKVM for Android".into(),
+        system: "secret-model".into(),
+        playing: "OpenH264".into(),
+        hardware: "none".into(),
+        keep,
+    };
+    let nothing =
+        || Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new(), keep: false };
+    // Connects, says `first` (or nothing), and leaves.
+    let visit = async |first: Option<Control>| {
+        let mut ws = authed(addr, &token).await;
+        if let Some(c) = first {
+            send(&mut ws, c).await;
+        }
+        send(&mut ws, Control::Ping { t: 7 }).await;
+        while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 7 }) {}
+        drop(ws);
+        for _ in 0..200 {
+            if app.hub.viewer_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        crate::keep_reports(&app, false);
+        app.db.device_reports(id).unwrap().len()
+    };
+    let deleted = || app.db.audit_list(0, None, "device.reports_deleted").unwrap();
+    assert_eq!(visit(Some(info(false))).await, 0, "1.7.1: the person read that the box forgets it");
+    assert_eq!(visit(Some(info(true))).await, 1, "a few seconds are enough for the decoder");
+    assert_eq!(visit(None).await, 1, "no picture came, so the app said nothing: that is no withdrawal");
+
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    let list = a.get("/api/devices").await.json;
+    let mine = list.as_array().unwrap().iter().find(|d| d["id"] == id).unwrap();
+    assert!(mine["reports"] == 1 && !list.to_string().contains("secret-model"), "{list}");
+    let path = format!("/api/devices/{id}/reports");
+    let r = a.post(&path, json!({})).await;
+    assert!(r.status == S::FORBIDDEN && !r.json.to_string().contains("secret-model"), "{}", r.json);
+    assert!(app.db.audit_list(0, None, "device.reports").unwrap().is_empty());
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let r = a.post(&path, json!({})).await;
+    assert_eq!((r.status, &r.json["connections"][0]["about"]["system"]), (S::OK, &json!("secret-model")), "{}", r.json);
+    assert_eq!(a.post("/api/devices/999/reports", json!({})).await.status, S::NOT_FOUND);
+    let looks = app.db.audit_list(0, None, "device.reports").unwrap();
+    assert!(looks.len() == 1 && looks[0].target.contains("tablet") && !looks[0].target.contains("secret-model"), "{looks:?}");
+
+    // A connection of now is in the answer too, once.
+    let mut ws = authed(addr, &token).await;
+    send(&mut ws, info(true)).await;
+    send(&mut ws, Control::Ping { t: 8 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 8 }) {}
+    for _ in 0..2 {
+        assert_eq!(a.post(&path, json!({})).await.json["connections"].as_array().unwrap().len(), 1, "the newest short one");
+    }
+    drop(ws);
+    assert!(deleted().is_empty());
+    // Turned off while the app was not connected: the next connection says it.
+    assert_eq!(visit(Some(nothing())).await, 0);
+    assert_eq!(deleted().len(), 1, "{:?}", deleted());
+    assert_eq!(visit(Some(nothing())).await, 0);
+    assert_eq!(deleted().len(), 1, "no entry if there was nothing");
 }
 
 /// Before the sign-in it is refused like every other message.

@@ -99,6 +99,10 @@ pub enum Ctl {
     DeviceRevoke {
         id: i64,
     },
+    /// The stream of a device in its last connections (D263).
+    DeviceReports {
+        id: i64,
+    },
     Pair {
         name: String,
     },
@@ -519,6 +523,15 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             json!({ "username": name, "totp_enabled": false })
         }
         Ctl::DeviceList => json!(db.list_devices()?),
+        Ctl::DeviceReports { id } => {
+            let d = db.device(id)?.ok_or_else(|| anyhow::anyhow!("no device #{id}"))?;
+            if let Some(a) = app {
+                crate::keep_reports(a, true);
+            }
+            let list = db.device_reports(id)?;
+            audit("device.reports", &format!("{} of {}", d.name, d.username));
+            json!({ "user": d.username, "device_name": d.name, "connections": list })
+        }
         Ctl::DeviceRevoke { id } => {
             let d = db.device(id)?.ok_or_else(|| anyhow::anyhow!("no device #{id}"))?;
             db.revoke_device(id)?;

@@ -344,7 +344,8 @@ fn the_box_gets_device_details_only_with_consent() {
         s.decoder = Some(crate::decode::State { label: "OpenH264".into(), why: Some("no chip".into()), ..Default::default() });
     }
     r.send(connected());
-    assert_eq!(told(&mut r), [], "nothing without the consent");
+    assert_eq!(told(&mut r), [(String::new(), String::new())], "a withdrawal from before, and no data");
+    assert_eq!(told(&mut r), [], "once");
     r.shared.lock().unwrap().share_details = true;
     let first = told(&mut r);
     assert_eq!(first.len(), 1, "once: {first:?}");

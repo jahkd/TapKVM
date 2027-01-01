@@ -106,14 +106,23 @@ struct ListTests {
         #expect(m.screen == .boxes)
     }
 
-    @Test func theBoxGetsDeviceDetailsOnlyAfterAConsent() {
-        #expect(!m.shareDetails && b.e.calls("shareDetails").isEmpty)
+    @Test func theBoxGetsDeviceDetailsOnlyAfterAConsent() async {
+        b.prefs.put("share-details", "yes") // the one switch of 1.7.1 promised that the box forgets
         m.chooseShareDetails(true)
-        #expect(b.e.calls("shareDetails").last == "shareDetails on=true")
-        #expect(AppModel(engine: b.e, prefs: b.prefs).shareDetails)
+        #expect(!m.shareDetails, "no box is open")
+        await b.watching()
+        let told = { self.b.e.calls("shareDetails").last }
+        #expect(!m.shareDetails && told() == "shareDetails on=false")
+        m.chooseShareDetails(true)
+        #expect(told() == "shareDetails on=true")
+        await m.back()
+        m.open(m.boxes[1])
+        #expect(told() == "shareDetails on=false", "the other box has its own")
+        await m.back()
+        m.open(m.boxes[0])
+        #expect(m.shareDetails && told() == "shareDetails on=true")
         m.chooseShareDetails(false)
-        #expect(b.e.calls("shareDetails").last == "shareDetails on=false")
-        #expect(!AppModel(engine: b.e, prefs: b.prefs).shareDetails)
+        #expect(told() == "shareDetails on=false", "the box deletes them")
     }
 
     @Test func choicesAreKept() {

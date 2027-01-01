@@ -39,7 +39,7 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
 - **Audit events:**
   - `admin_page.locked`, `admin_page.open`, `admin_page.remote_off`, `admin_page.remote_on`, `admin_page.unlocked`
   - `auth.rules`
-  - `device.delete`, `device.rename`, `device.revoke`
+  - `device.delete`, `device.rename`, `device.reports`, `device.reports_deleted`, `device.revoke`
   - `elevate`, `elevate.drop`
   - `login`, `login.code`, `login.device`, `login.totp_browser_time`, `login.web`
   - `login_code.create`
@@ -206,7 +206,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 221 routes, each with the permission that guards it. 118 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 222 routes, each with the permission that guards it. 119 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 

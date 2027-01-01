@@ -703,7 +703,14 @@ enum KvmCmd {
 #[derive(Subcommand)]
 enum DeviceCmd {
     List,
-    Revoke { id: i64 },
+    Revoke {
+        id: i64,
+    },
+    /// How the stream played on a device in its last connections (D263). Root only, and the audit
+    /// trail records it. Only if the person at the device allows it in the app.
+    Reports {
+        id: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -849,6 +856,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Device { cmd } => match cmd {
             DeviceCmd::List => Ctl::DeviceList,
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
+            DeviceCmd::Reports { id } => Ctl::DeviceReports { id },
         },
         AdminCmd::Firewall { cmd } => {
             let f = |action: &str, port: Option<String>, from: String, note: String| Ctl::Firewall {
@@ -1357,6 +1365,37 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                     date(&x["last_seen"]),
                     if x["revoked"] == true { "revoked" } else { "active" }
                 );
+            }
+        }
+        Ctl::DeviceReports { .. } => {
+            p!("{} of {}", s(&d["device_name"]), s(&d["user"]));
+            let list = d["connections"].as_array().map_or(&[][..], |v| v);
+            if list.is_empty() {
+                p!("no reports: the person there did not allow it, or the device did not connect since then");
+            }
+            for c in list {
+                let at = |k: &str| date(&(c[k].as_i64().unwrap_or(0) / 1000).into());
+                p!("\n{} to {}  ({} reports)", at("started"), at("ended"), s(&c["reports"]));
+                for (name, k) in [("app", "app"), ("system", "system"), ("decodes", "playing"), ("hardware", "hardware")] {
+                    p!("  {name:<9} {}", s(&c["about"][k]));
+                }
+                for f in c["findings"].as_array().into_iter().flatten() {
+                    p!("  {:<9} {}", if f["level"] == "ok" { "ok" } else { "CHECK" }, s(&f["text"]));
+                }
+                let t = &c["total"];
+                if t["count"].as_u64().unwrap_or(0) > 0 {
+                    p!(
+                        "  {:<9} {} pictures came, {} showed, {} left out, {} refused. Decoding {:.1} ms, longest wait {} ms, {} sound gaps",
+                        "total",
+                        s(&t["received"]),
+                        s(&t["shown"]),
+                        s(&t["dropped"]),
+                        s(&t["errors"]),
+                        t["decode_ms"].as_f64().unwrap_or(0.0),
+                        s(&t["longest_gap_ms"]),
+                        s(&t["sound_gaps"])
+                    );
+                }
             }
         }
         Ctl::Firewall { .. } => {
