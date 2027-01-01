@@ -117,7 +117,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D268) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D269) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Know who makes it | [docs/MAINTAINER.md](docs/MAINTAINER.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |

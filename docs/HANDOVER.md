@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2027-01-02 (D1–D268, server release 1.7.3, client release 1.7.3: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2027-01-02 (D1–D269, server release 1.7.3, client release 1.7.3: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -107,9 +107,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.1.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
+- **In 1.8.0 (D269), with the next step for each:**
+  - Direct3D 11 in the client for Windows needs a PC with Windows and a graphics chip. Select *Hardware*, open a box, and read the stream report on the box.
+  - VA-API of Intel needs a PC with Intel graphics and Linux, for the client and for the server. AMD and NVIDIA passed here.
 - **In 1.7.3 (D264–D268), with the next step for each:**
   - Drag with a touchpad in the Android app: do it on a Chromebook with FydeOS.
-  - Video hardware of more devices: open a box on a tablet with *Hardware*, and read the stream report.
+  - Video hardware of more devices: it works on a tablet with a Spreadtrum chip. Other chips come with the stream reports.
 - **In 1.7.2 (D263), with the next step for each:**
   - Kept diagnostics: turn on *Share diagnostics* on a phone, open the box for ten seconds and close it. Then read *Clients & users*, *Devices*, *Diagnostics*.
   - The change to software after about 5 seconds: select *Hardware* on a tablet whose hardware shows no picture.
@@ -259,7 +262,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D268).
+- Why: `docs/DECISIONS.md` (D1–D269).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

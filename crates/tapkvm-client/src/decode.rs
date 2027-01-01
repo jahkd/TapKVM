@@ -8,8 +8,13 @@
 #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod d3d11_sys;
 mod load;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod rows;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod slices;
+#[cfg(target_os = "linux")]
+mod vaapi_sys;
 // Also in the tests of the other systems, with stand-ins for the functions of macOS.
 #[cfg(any(target_os = "macos", test))]
 mod videotoolbox;
@@ -34,6 +39,9 @@ const VIDEO_TOOLBOX: &str = "videotoolbox";
 /// The second way on Windows: its own decoder, for drivers without Vulkan Video.
 #[cfg_attr(not(windows), allow(dead_code))]
 const D3D11: &str = "d3d11";
+/// The same on Linux: VA-API.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const VAAPI: &str = "vaapi";
 
 /// Video decoding on *Automatic*: does it use the graphics chip on Windows? `false`: software.
 /// *Hardware* in the preferences uses the chip in both cases.
@@ -89,7 +97,7 @@ pub type Size = (usize, usize);
 /// A decoder. Each picture is RGBA, opaque. All decoders follow the colours of the stream by
 /// the same rule (`tapkvm_proto::yuv`).
 pub trait Decoder: Send {
-    /// The name for the box: `openh264`, `vulkan`, `d3d11` or `videotoolbox`.
+    /// The name for the box: `openh264`, `vulkan`, `d3d11`, `vaapi` or `videotoolbox`.
     fn id(&self) -> &'static str;
     /// The name in the statistics.
     fn label(&self) -> String;
@@ -310,7 +318,10 @@ impl State {
             app: concat!("TapKVM for computers ", env!("CARGO_PKG_VERSION")).into(),
             system: crate::computer::words().into(),
             playing: self.words(),
-            hardware: format!("Plays up to {}×{} at {}", c.width, c.height, c.fps),
+            hardware: match crate::computer::graphics() {
+                "" => format!("Plays up to {}×{} at {}", c.width, c.height, c.fps),
+                chips => format!("{chips}. Plays up to {}×{} at {}", c.width, c.height, c.fps),
+            },
             keep: true,
         }
     }
@@ -404,6 +415,7 @@ pub struct Decoding {
     failed: bool,
     load: load::Load,
     retry: Retry,
+    took_ms: f32,
 }
 
 impl Decoding {
@@ -420,6 +432,7 @@ impl Decoding {
             expected: None,
             kept: 0,
             waiting: None,
+            took_ms: 0.0,
             failed: false,
             load: load::Load::new(),
             retry: Retry::new(),
@@ -445,6 +458,11 @@ impl Decoding {
         };
         let full_claim = d.claim();
         State { id: d.id(), label: d.label(), hardware, claim: self.load.limit.unwrap_or(full_claim), full_claim, why, failed: self.failed }
+    }
+
+    /// The time for a picture, as a moving average. 0: there was none.
+    pub fn took_ms(&self) -> f32 {
+        self.took_ms
     }
 
     /// The box accepted a new connection: what failed or was slow before gets a new chance.
@@ -597,6 +615,8 @@ impl Decoding {
     fn measured(&mut self, size: Size, start: Instant) {
         let claim = self.current().claim();
         self.load.picture(size, start, claim);
+        let took = start.elapsed().as_secs_f32() * 1000.0;
+        self.took_ms = if self.took_ms == 0.0 { took } else { self.took_ms * 0.9 + took * 0.1 };
     }
 
     /// Is the answer of the graphics chip good?

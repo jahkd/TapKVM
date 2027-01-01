@@ -47,6 +47,21 @@ control it. **Vulkan Video** (`vulkanh264enc`) is supported only when you
 select it with `[video] encoder = "vulkan"`. With GStreamer 1.28 on an RTX
 4070, it ignored the bitrate and crashed at the end of the stream (D48).
 
+**Graphics chips of PCs, mini PCs and thin clients (D269).** Each of these has an H.264 encoder. The list is from the documents of the makers and of the Linux drivers. The same list for the apps is in [CLIENT.md](CLIENT.md).
+
+| Maker | Chips | Encoder | Driver |
+|---|---|---|---|
+| NVIDIA cards | GTX 10 series and later: GTX 1050 and up, GTX 16, RTX | NVENC | the driver from NVIDIA with its NVENC library |
+| AMD cards | RX 400, RX 500, Vega, and RX 5000 to RX 9000 | VA-API | Mesa |
+| AMD processors with graphics | Carrizo to Stoney Ridge, all Ryzen and Athlon with graphics, Ryzen Embedded, Ryzen AI | VA-API | Mesa |
+| Intel processors | 6th generation (Skylake) and later | VA-API, else Quick Sync | `intel-media-driver` |
+| Intel Atom, Celeron, Pentium and N series | Apollo Lake, Gemini Lake (J4105), Jasper Lake (N5105), Elkhart Lake, Alder Lake-N (N100), Twin Lake | VA-API | `intel-media-driver` |
+| Intel Arc | all | VA-API, else Quick Sync | `intel-media-driver` |
+
+- **Decode only:** the Radeon RX 6300, RX 6400, RX 6500 XT, PRO W6300, W6400 and W6500M have no encoder. The GeForce GT 1030 and most GeForce MX have none either.
+- TapKVM then uses the other graphics chip of the computer, or the processor. *System → Hardware → Video encoders* shows the name of each chip and the reason.
+- TapKVM has no list of chips that are permitted. It tests each encoder that GStreamer finds.
+
 **Frame rate limits** (`input.rs`, `fps_cap_1080`): with the C790, 1080p has
 a limit of 30 fps (its two CSI lanes, D3/D45). The stream also
 has a base limit for all encoders (`fps_cap_for_height` in `quality.rs`).

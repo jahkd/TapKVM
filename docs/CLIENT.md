@@ -167,7 +167,7 @@ After system updates, the box can need a restart (D197). A bar above the picture
 | Picture | How this window shows the picture (what the box sends is in **View → Stream quality**). Stretch to window (default, D133), fit to window, fill (crop) or actual size (1:1). Smooth or sharp when resized. Start in fullscreen. Statistics |
 | Sound | Play the sound of this server. Its own volume and mute instead of those of the app. While the box sends no sound (HDMI sound off, or nothing connected), these three settings show off and you cannot use them. Your choice comes back with the sound (D134) |
 | Keyboard and mouse | Take control when the picture shows. The pointer shown over the picture (small cross, arrow, hidden). Scroll speed and direction. Ask before a power action or Ctrl+Alt+Del |
-| Diagnostics | *Share diagnostics with this box*, off by default (D263). The admin of the box can then see the app, the system and the decoder of this computer, and how well the stream plays. The box keeps the last 10 connections for 30 days. It deletes them when you turn this off |
+| Diagnostics | *Share diagnostics with this box*, off by default (D263). The admin of the box can then see the app, the system, the graphics chips and the decoder of this computer. The admin also sees how well the stream plays. The box keeps the last 10 connections for 30 days. It deletes them when you turn this off |
 
 ### Preferences
 
@@ -200,18 +200,36 @@ The change starts at the next keyframe, about one second later, also while a str
 
 | Computer | What it needs | Name in the statistics |
 |---|---|---|
-| Linux, x86-64 or 64-bit ARM | a graphics driver with Vulkan Video for H.264 | *Vulkan Video* |
-| Windows, x64 or ARM | a graphics driver with Vulkan Video for H.264, from the manufacturer of the chip | *Vulkan Video* |
+| Linux, x86-64 or 64-bit ARM | a graphics driver with Vulkan Video for H.264. Without it, a VA-API driver | *Vulkan Video* or *VA-API* |
+| Linux, other processors | a VA-API driver | *VA-API* |
+| Windows, x64 or ARM | a graphics driver with Vulkan Video for H.264. Without it, each driver that gives its video decoder to Windows | *Vulkan Video* or *Direct3D 11* |
 | Mac with Apple Silicon | macOS 11 or newer. The decoder (VideoToolbox) is a part of macOS | *VideoToolbox* |
 
-TapKVM does not install drivers. On other computers, and on 32-bit ARM, the client decodes in software. To see what the driver has on Linux, run `vulkaninfo | grep VK_KHR_video_decode_h264`.
+TapKVM does not install drivers. Without a good driver, the client decodes in software. To see what the driver has on Linux, run `vulkaninfo | grep VK_KHR_video_decode_h264` or `vainfo | grep H264`.
+
+**Graphics chips with an H.264 decoder (D269).** The list is from the documents of the makers and of the Linux drivers. It starts with the chips of 2015. TapKVM has no list of chips in its code: each chip that passes the test is used, also an older or a newer one.
+
+| Maker | Chips | VA-API driver on Linux |
+|---|---|---|
+| Intel Core and Core Ultra | 6th generation (Skylake) and all later ones: HD, UHD, Iris and Iris Xe graphics | `intel-media-driver` (Debian and Ubuntu: `intel-media-va-driver`) |
+| Intel Atom, Celeron, Pentium and N series, for example in mini PCs and thin clients | Apollo Lake (J3455, N4200), Gemini Lake (J4105, N4100, J5005), Jasper Lake (N5105, N6005), Elkhart Lake (J6412), Alder Lake-N (N95, N100, N305), Twin Lake (N150) | the same |
+| Intel Arc | all | the same |
+| AMD processors with graphics | Carrizo, Bristol Ridge and Stoney Ridge (A and E series). All Ryzen, Athlon and Ryzen Embedded with graphics, from Raven Ridge (2200G, V1000) to Ryzen AI. Steam Deck | Mesa (Debian and Ubuntu: `mesa-va-drivers`) |
+| AMD Radeon cards | RX 400, RX 500, Vega, Radeon VII, and RX 5000 to RX 9000 | the same |
+| NVIDIA GeForce, and the professional cards of the same years | GTX 10 series (Pascal), GTX 16 series, and all RTX | `nvidia-vaapi-driver`. The driver from NVIDIA also has Vulkan Video |
+
+- **No video decoder:** the GeForce MX110 to MX350 of laptops have none, or only in some models. The laptop then uses the graphics of its processor.
+- **AMD on Windows:** the driver has Vulkan Video only for the newer Radeon chips. Windows gives the decoder of the others to the client.
+- **Fedora and openSUSE:** their own Mesa has no H.264. Install the package from RPM Fusion or Packman.
 
 **How it works:**
 
 - The client starts itself a second time for the graphics driver. If the driver crashes or hangs, only that process ends.
-- The client looks for the Vulkan library or VideoToolbox when it opens the decoder. If one of them or one of its functions is missing, the client starts and decodes in software.
+- The client looks for the libraries of the system when it opens the decoder: Vulkan, VA-API, Media Foundation or VideoToolbox. If one of them or one of its functions is missing, the client starts and decodes in software.
+- On Linux and Windows, the client first tries each chip with Vulkan Video. If none passes the test, it tries each chip with VA-API or with Direct3D 11.
+- `LIBVA_DRIVER_NAME` names one driver for all chips. The client first tries without it. If that fails, it uses the value.
 - On a Mac, the client uses only the video hardware, not the software decoder of macOS.
-- Before the client uses a graphics chip, it decodes some test pictures. Each one must be equal to the picture of OpenH264. If a computer has more than one chip, a graphics card comes first.
+- Before the client uses a graphics chip, it decodes some test pictures. Each one must be equal to the picture of OpenH264. If a computer has more than one chip, a graphics card comes first with Vulkan Video and with Direct3D 11.
 - The stream starts in software. The graphics chip takes over at the first keyframe after it is ready.
 - After an error, no picture for one second or a wrong size, the client goes back to software at the next keyframe. It says this one time.
 - It tries the graphics chip again at the next connection to the box, also when the connection comes back by itself. After more faults it waits before it tries again: first 1 minute, then up to 1 hour. A change of the setting tries it at once.

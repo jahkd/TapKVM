@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: the video hardware of many more computers works (D269).** Before, the app needed a driver with Vulkan Video. Now it also uses the decoder of Windows (Direct3D 11), and VA-API on Linux. This covers Intel from the 6th generation and the small N and J chips. It also covers AMD processors with graphics, Radeon RX 400 and later, and GeForce GTX 10 and later. [The list](docs/CLIENT.md) has the details. On Windows, select *Hardware* in *Video decoding*.
+- **Desktop: the shared details name the graphics chips of the computer (D269).** They go out only if *Share diagnostics with this box* is on.
+
+### Fixed
+
+- **Desktop: the report of the stream has the time to decode a picture (D269).** It was always 0.
+
 ## [1.7.3] - 2027-01-01
 
 ### Added

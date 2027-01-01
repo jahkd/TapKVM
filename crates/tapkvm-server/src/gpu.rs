@@ -25,7 +25,12 @@ pub struct Gpu {
     pub node: Option<String>,
     /// May this process use the node?
     pub allowed: bool,
+    /// Its name in the system's `pci.ids`: `Navi 24 [Radeon RX 6400/6500 XT/6500M]`.
+    pub model: Option<String>,
 }
+
+/// Navi 24: the only Radeon since 2012 that decodes H.264 and has no encoder.
+const NO_ENCODER: [u16; 5] = [0x7421, 0x7422, 0x7423, 0x7424, 0x743f];
 
 impl Gpu {
     pub fn name(&self) -> String {
@@ -35,7 +40,10 @@ impl Gpu {
             INTEL => "Intel",
             _ => "Other",
         };
-        format!("{maker} graphics {:04x}:{:04x}", self.vendor, self.device)
+        match &self.model {
+            Some(model) => format!("{maker} {model}"),
+            None => format!("{maker} graphics {:04x}:{:04x}", self.vendor, self.device),
+        }
     }
 }
 
@@ -111,7 +119,16 @@ impl Facts {
                 allowed: node.as_deref().is_some_and(|n| may_use(&root.join(n.trim_start_matches('/')))),
                 node,
                 slot,
+                model: None,
             });
+        }
+        if !gpus.is_empty() {
+            let ids = crate::hwinfo::PCI_IDS.iter().map(|p| root.join(p.trim_start_matches('/'))).find_map(|p| std::fs::read(p).ok());
+            let wanted: Vec<_> = gpus.iter().map(|g| (u32::from(g.vendor), u32::from(g.device))).collect();
+            let known = crate::hwinfo::pci_names(&String::from_utf8_lossy(&ids.unwrap_or_default()), &wanted);
+            for (g, id) in gpus.iter_mut().zip(wanted) {
+                g.model = known.get(&id).and_then(|n| n.1.clone());
+            }
         }
         let cpu = text(&root.join("proc/cpuinfo"));
         let model = cpu.lines().find_map(|l| l.strip_prefix("model name")).unwrap_or_default();
@@ -231,6 +248,9 @@ fn gpu_reason(g: &Gpu, f: &Facts, found: &Found) -> Option<String> {
                 node => node,
             };
             Some(match node {
+                _ if g.vendor == AMD && NO_ENCODER.contains(&g.device) => {
+                    "This GPU has no video encoder. It only decodes. The processor or another GPU encodes the video.".into()
+                }
                 _ if g.driver.is_empty() => no_driver(),
                 None => format!("The driver {} made no render node in /dev/dri.", g.driver),
                 Some(n) if !g.allowed => {
@@ -283,6 +303,23 @@ pub mod tests {
         let nodes: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
         let plugin = |p: &str| plugins.contains(&p);
         missing(f, &Found { encoders, nodes: &nodes, plugin: &plugin, packages }, true).into_iter().map(|m| m.reason).collect()
+    }
+
+    /// The page names a GPU as the list of the system does. One GPU can never encode: no package helps.
+    #[test]
+    fn a_gpu_has_its_name_and_one_without_an_encoder_says_so() {
+        let root = tree("names");
+        add_gpu(&root, "0000:03:00.0", AMD, 0x743f, "amdgpu", Some("renderD128"));
+        add_gpu(&root, "0000:0c:00.0", AMD, 0x15d8, "amdgpu", Some("renderD129"));
+        std::fs::create_dir_all(root.join("usr/share/misc")).unwrap();
+        let ids = "1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t743f  Navi 24 [Radeon RX 6400/6500 XT/6500M]\n";
+        std::fs::write(root.join("usr/share/misc/pci.ids"), ids).unwrap();
+        let f = Facts::read(&root);
+        assert_eq!(f.gpus[0].name(), "AMD Navi 24 [Radeon RX 6400/6500 XT/6500M]");
+        assert_eq!(f.gpus[1].name(), "AMD graphics 1002:15d8", "not in the list");
+        let all = why(&f, &[], &[], &["va"], "apt");
+        assert!(all[0].contains("has no video encoder") && !all[0].contains("Install"), "{all:?}");
+        assert!(all[1].contains("mesa-va-drivers"), "{all:?}");
     }
 
     #[test]

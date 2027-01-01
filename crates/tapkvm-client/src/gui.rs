@@ -108,6 +108,8 @@ struct Shared {
     /// Hardware decoding failed: to be said once.
     hardware_failed: bool,
     decode_errors: u64,
+    /// The time to decode a picture, for the report (D262). 0: not known.
+    decode_ms: f32,
     /// Frames skipped because the decoder fell behind (caught up at a keyframe).
     skipped: u64,
     audio_stats: AudioStats,
@@ -312,6 +314,7 @@ fn spawn_video_decoder(
                 let mut s = shared.lock().unwrap();
                 match step {
                     Step::Picture((w, h)) => {
+                        s.decode_ms = dec.took_ms();
                         s.frame_seq += 1;
                         let seq = s.frame_seq;
                         let old = s.frame.replace(Frame { w, h, rgba: std::mem::take(&mut rgba), seq });
@@ -725,6 +728,7 @@ fn route(
                 if let Some(mut r) = meter.report(Instant::now(), share, counters) {
                     (r.width, r.height) = s.video.as_ref().map_or((0, 0), |v| (v.width, v.height));
                     r.sound_buffer_ms = s.audio_stats.buffer_ms;
+                    r.decode_ms = s.decode_ms;
                     let _ = out_tx.send(Control::StreamReport(r));
                 }
             }

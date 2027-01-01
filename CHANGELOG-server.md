@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- **The list of video encoders shows the name of each graphics chip (D269).** Before, it showed only numbers for a chip without an encoder. A Radeon that can only decode says so, and no longer asks you to install a package.
+- [A list of graphics chips](docs/HARDWARE.md) that encode for the server: cards, processors with graphics, mini PCs and thin clients.
+
+### Fixed
+
+- `tapkvm-server admin device reports` prints "time not known" if an app did not measure the decoding. It printed 0.0 ms.
+
 ## [1.7.3] - 2027-01-01
 
 ### Added

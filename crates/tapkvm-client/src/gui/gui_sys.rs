@@ -124,5 +124,12 @@ fn wgpu_finds_a_gpu() -> Option<bool> {
         let i = a.get_info();
         tracing::debug!("graphics: {} ({:?}, {:?})", i.name, i.backend, i.device_type);
     }
+    let chips: Vec<_> = adapters
+        .iter()
+        .map(|a| a.get_info())
+        .filter(|i| i.device_type != wgpu::DeviceType::Cpu)
+        .map(|i| (i.name, (i.vendor, i.device), i.backend == wgpu::Backend::Gl))
+        .collect();
+    crate::computer::graphics_are(&chips);
     Some(adapters.iter().any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu))
 }

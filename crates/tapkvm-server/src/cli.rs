@@ -1385,13 +1385,13 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 let t = &c["total"];
                 if t["count"].as_u64().unwrap_or(0) > 0 {
                     p!(
-                        "  {:<9} {} pictures came, {} showed, {} left out, {} refused. Decoding {:.1} ms, longest wait {} ms, {} sound gaps",
+                        "  {:<9} {} pictures came, {} showed, {} left out, {} refused. Decoding {}, longest wait {} ms, {} sound gaps",
                         "total",
                         s(&t["received"]),
                         s(&t["shown"]),
                         s(&t["dropped"]),
                         s(&t["errors"]),
-                        t["decode_ms"].as_f64().unwrap_or(0.0),
+                        t["decode_ms"].as_f64().filter(|ms| *ms > 0.0).map_or("time not known".into(), |ms| format!("{ms:.1} ms")),
                         s(&t["longest_gap_ms"]),
                         s(&t["sound_gaps"])
                     );

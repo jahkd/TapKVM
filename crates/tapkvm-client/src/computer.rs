@@ -12,6 +12,35 @@ pub fn words() -> &'static str {
     })
 }
 
+static GRAPHICS: OnceLock<String> = OnceLock::new();
+
+/// The start of the app says which graphics chips the system has: `(name, maker and model, only OpenGL)`.
+pub fn graphics_are(chips: &[(String, (u32, u32), bool)]) {
+    let _ = GRAPHICS.set(chip_names(chips));
+}
+
+/// `AMD Radeon RX 580, Intel UHD Graphics 630`. Empty: not known.
+pub fn graphics() -> &'static str {
+    GRAPHICS.get().map_or("", String::as_str)
+}
+
+/// Each chip once: the system names it again for each interface. OpenGL names it with its driver,
+/// so that name is only for a system without another one.
+fn chip_names(chips: &[(String, (u32, u32), bool)]) -> String {
+    let gl = chips.iter().all(|c| c.2);
+    let mut seen = vec![];
+    let mut out: Vec<&str> = vec![];
+    for (name, id, only_gl) in chips {
+        // A driver adds its own name: `AMD Radeon Graphics (RADV RAPHAEL_MENDOCINO)`.
+        let name = name.split(" (").next().unwrap_or(name).trim();
+        if *only_gl == gl && !name.is_empty() && !seen.contains(id) {
+            seen.push(*id);
+            out.push(name);
+        }
+    }
+    out.join(", ").chars().filter(|c| !c.is_control()).take(120).collect()
+}
+
 fn line(system: Option<&str>, os: &str, arch: &str, cores: usize) -> String {
     let os = match os {
         "linux" => "Linux",
@@ -55,6 +84,22 @@ fn system() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_graphics_chip_has_its_name_once() {
+        let chip = |name: &str, id, gl| (name.to_string(), id, gl);
+        let two = [
+            chip("NVIDIA GeForce GTX 1050", (0x10de, 1), false),
+            chip("AMD Radeon Graphics (RADV RAVEN)", (0x1002, 2), false),
+            chip("AMD Radeon(TM) Graphics", (0x1002, 2), false),
+            chip("AMD Radeon Graphics (radeonsi, raven, LLVM 21)", (0, 0), true),
+        ];
+        assert_eq!(chip_names(&two), "NVIDIA GeForce GTX 1050, AMD Radeon Graphics");
+        assert_eq!(chip_names(&two[3..]), "AMD Radeon Graphics", "only OpenGL");
+        assert_eq!(chip_names(&[]), "");
+        let long = chip_names(&[chip(&"x\n".repeat(200), (1, 1), false)]);
+        assert!(long.len() == 120 && !long.contains('\n'), "{long}");
+    }
 
     #[test]
     fn the_system_has_its_name_and_version() {

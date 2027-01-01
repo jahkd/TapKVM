@@ -769,12 +769,14 @@ pub fn paths() -> Vec<(String, Open)> {
         ),
     ];
     if let Some(client) = real_client() {
-        for n in 0.. {
+        // Both ways to the chips. The numbers of the second way start after those of the first.
+        let mut n = 0;
+        while n < 2 * super::worker::MOST_CHIPS {
             let client = client.clone();
             let open: Open = Box::new(move || open_with(&|k| if k == 0 { real_chip(&client, n) } else { stand_in(None) }, (1920, 1080)));
             match open() {
-                Ok(d) => all.push((d.label(), open)),
-                Err(e) if e.starts_with("no graphics chip") => break,
+                Ok(d) => (all.push((d.label(), open)), n += 1).1,
+                Err(e) if e.starts_with("no graphics chip") => n = (n / super::worker::MOST_CHIPS + 1) * super::worker::MOST_CHIPS,
                 Err(e) => panic!("chip {n}: {e}"),
             }
         }
@@ -864,6 +866,7 @@ fn each_decoder_shows_each_picture_of_an_amd_encoder() {
         for (i, au) in samples::access_units(samples::AMD_300).iter().enumerate() {
             assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "{path}, picture {i}");
         }
+        assert!((0.01..1000.0).contains(&d.took_ms()), "{path}: {} ms", d.took_ms());
     }
 }
 
@@ -990,5 +993,159 @@ fn software_shows_a_good_keyframe_after_damaged_data() {
         }
         let _ = d.feed(&au, true, false, &mut vec![]);
         shows(&mut d, &samples::COLOURS[3 + rnd(4)], false, &format!("round {round}"));
+    }
+}
+
+// ================================================================ what VA-API must know
+
+/// Writes the bits of a stream.
+#[derive(Default)]
+struct Pen(Vec<bool>);
+
+impl Pen {
+    fn u(mut self, n: u32, v: u32) -> Self {
+        self.0.extend((0..n).rev().map(|i| v >> i & 1 == 1));
+        self
+    }
+    fn ue(self, v: u32) -> Self {
+        let n = 32 - (v + 1).leading_zeros();
+        self.u(n - 1, 0).u(n, v + 1)
+    }
+    fn nal(self, head: u8) -> Vec<u8> {
+        let mut bits = self.u(1, 1).0;
+        bits.resize(bits.len().next_multiple_of(8), false);
+        let bytes = bits.chunks(8).map(|c| c.iter().fold(0, |v, b| v << 1 | u8::from(*b)));
+        [0, 0, 0, 1, head].into_iter().chain(bytes).collect()
+    }
+}
+
+/// 64×48, Main, 4 bits of `frame_num`, the order of type 2, `refs` references. Then a PPS with CAVLC.
+fn sets(refs: u32) -> Vec<u8> {
+    let sps = Pen::default().u(8, 77).u(16, 30).ue(0).ue(0).ue(2).ue(refs).u(1, 0).ue(3).ue(2).u(1, 1).u(1, 1).u(2, 0);
+    let pps = Pen::default().ue(0).ue(0).u(2, 0).ue(0).ue(refs - 1).ue(0).u(3, 0).ue(0).ue(0).ue(0).u(3, 0);
+    [sps.nal(0x67), pps.nal(0x68)].concat()
+}
+
+/// A P slice. `moves` changes the order of the references, `marking` says what becomes of them.
+fn p_slice(frame_num: u32, moves: &[(u32, u32)], marking: &[&[u32]]) -> Vec<u8> {
+    let mut b = Pen::default().ue(0).ue(5).ue(0).u(4, frame_num).u(1, 0).u(1, u32::from(!moves.is_empty()));
+    for (kind, by) in moves {
+        b = b.ue(*kind).ue(*by);
+    }
+    if !moves.is_empty() {
+        b = b.ue(3);
+    }
+    b = b.u(1, u32::from(!marking.is_empty()));
+    for v in marking.iter().flat_map(|m| m.iter()) {
+        b = b.ue(*v);
+    }
+    if !marking.is_empty() {
+        b = b.ue(0);
+    }
+    b.ue(0).nal(0x61)
+}
+
+fn idr(long: u32) -> Vec<u8> {
+    Pen::default().ue(0).ue(7).ue(0).u(4, 0).ue(0).u(1, 0).u(1, long).ue(0).nal(0x65)
+}
+
+/// The numbers of the references in the order in which the slice uses them.
+fn order(s: &mut super::slices::Stream, au: &[u8]) -> Vec<u32> {
+    s.picture(au).unwrap().unwrap().slices[0].refs.iter().map(|r| r.frame_num).collect()
+}
+
+/// The newest picture comes first, the oldest one goes, and `frame_num` starts again after 15.
+#[test]
+fn the_references_of_a_picture_are_the_newest_ones() {
+    let mut s = super::slices::Stream::default();
+    let first = s.picture(&[sets(3), idr(0)].concat()).unwrap().unwrap();
+    assert_eq!((first.sps.visible, first.refs.len(), first.slices[0].intra, first.poc), ((64, 48), 0, true, [0, 0]));
+    assert_eq!(order(&mut s, &p_slice(1, &[], &[])), [0]);
+    assert_eq!(order(&mut s, &p_slice(2, &[], &[])), [1, 0]);
+    for n in 3..40u32 {
+        let p = s.picture(&p_slice(n % 16, &[], &[])).unwrap().unwrap();
+        let refs: Vec<_> = p.slices[0].refs.iter().map(|r| r.frame_num).collect();
+        assert_eq!(refs, [n - 1, n - 2, n - 3].map(|v| v % 16), "picture {n}");
+        assert_eq!(p.poc, [n as i32 * 2; 2]);
+        assert!(p.refs.iter().all(|r| r.surface != p.surface) && p.surface < 4, "picture {n}: a place that is in use");
+    }
+}
+
+/// The commands of a stream: another order, a picture that goes, and one that stays for long.
+#[test]
+fn the_stream_can_change_the_references() {
+    let start = |long| {
+        let mut s = super::slices::Stream::default();
+        s.picture(&[sets(3), idr(long)].concat()).unwrap();
+        s
+    };
+    let mut s = start(0);
+    s.picture(&p_slice(1, &[], &[])).unwrap();
+    s.picture(&p_slice(2, &[], &[])).unwrap();
+    // Three back is the keyframe. Then one forward from there.
+    assert_eq!(order(&mut s, &p_slice(3, &[(0, 2), (1, 0)], &[])), [0, 1, 2]);
+    // Command 1: the picture two before this one goes.
+    assert_eq!(order(&mut s, &p_slice(4, &[], &[&[1, 1]])), [3, 2, 1]);
+    assert_eq!(order(&mut s, &p_slice(5, &[], &[])), [4, 3, 1]);
+    // A long-term picture is the last in the list, and newer ones do not push it out.
+    let mut s = start(1);
+    for n in 1..9 {
+        s.picture(&p_slice(n, &[], &[])).unwrap();
+    }
+    assert_eq!(order(&mut s, &p_slice(9, &[], &[])), [8, 7, 0]);
+    assert_eq!(order(&mut s, &p_slice(10, &[(2, 0)], &[])), [0, 9, 8]);
+    // Command 5: all go, and the numbers start again.
+    s.picture(&p_slice(11, &[], &[&[5]])).unwrap();
+    assert_eq!(order(&mut s, &p_slice(1, &[], &[])), [0]);
+}
+
+/// The chip gets no picture that this file does not understand. No data can stop the process.
+#[test]
+fn a_stream_that_va_api_does_not_get_is_an_error() {
+    let read = |au: &[u8]| super::slices::Stream::default().picture(au).map(|p| p.is_some());
+    assert_eq!(read(&[sets(1), idr(0)].concat()), Ok(true));
+    assert_eq!(read(&sets(1)), Ok(false), "no picture");
+    assert!(read(&idr(0)).is_err(), "no parameter sets");
+    assert!(read(&[sets(1), p_slice(1, &[], &[])].concat()).is_err(), "the earlier picture is not there");
+    let outside = Pen::default().ue(12).ue(7).ue(0).u(4, 0).ue(0).u(2, 0).ue(0).nal(0x65);
+    assert!(read(&[sets(1), outside].concat()).unwrap_err().contains("outside"));
+    // Another size without a keyframe: the old pictures are not for it.
+    let mut s = super::slices::Stream::default();
+    s.picture(&[sets(1), idr(0)].concat()).unwrap();
+    let wider = Pen::default().u(8, 77).u(16, 30).ue(0).ue(0).ue(2).ue(1).u(1, 0).ue(4).ue(2).u(1, 1).u(1, 1).u(2, 0).nal(0x67);
+    assert!(s.picture(&[wider, p_slice(1, &[], &[])].concat()).unwrap_err().contains("not there"));
+    let b_slice = Pen::default().ue(0).ue(6).ue(0).u(4, 0).nal(0x01);
+    assert!(read(&[sets(1), b_slice].concat()).unwrap_err().contains("not I or P"));
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for _ in 0..20_000 {
+        let mut s = super::slices::Stream::default();
+        let mut au = [sets(3), idr(0)].concat();
+        let _ = s.picture(&au);
+        au.extend(p_slice(1, &[(0, 0)], &[&[1, 0]]));
+        for _ in 0..3 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let at = (x >> 8) as usize % au.len();
+            au[at] = (x >> 40) as u8;
+        }
+        for _ in 0..3 {
+            if let Ok(Some(p)) = s.picture(&au) {
+                assert!(p.surface <= 16 && p.refs.len() <= 16, "{p:?}");
+            }
+        }
+    }
+}
+
+/// Each picture of the samples has its slices and its references.
+#[test]
+fn the_streams_of_our_encoders_are_understood() {
+    for s in &samples::all_colours() {
+        let mut stream = super::slices::Stream::default();
+        for (i, au) in samples::access_units(s.data).iter().enumerate() {
+            let p = stream.picture(au).unwrap_or_else(|e| panic!("{}, picture {i}: {e}", s.name)).unwrap();
+            assert_eq!(p.sps.visible, s.size, "{}", s.name);
+            assert!(p.slices.iter().all(|c| c.intra || !c.refs.is_empty()), "{}, picture {i}", s.name);
+        }
     }
 }

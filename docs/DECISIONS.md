@@ -4176,3 +4176,21 @@ In full screen, the bar of the Android app had black icons on a dark bar. The ba
 | What to test | this bar; **each screen in the dark and the light theme** | A contrast of 3 or more, as WCAG counts it, for each text and icon that is on | The next mistake is in another place |
 | How | by eye; **the pixels on Android, the painted colours in the desktop client, the palette on iOS** | The desktop client had pale colours in the light theme too, in the status bar | A person looks at one theme |
 | Colours with a fixed value | keep them; **the colours of the theme** | Only what is on the black of the picture stays fixed | They do not follow the theme |
+
+## D269 — A second way to the video hardware of a PC (2027-01-02)
+
+A laptop with Windows 11 decoded in software, with *Hardware* selected. Its driver has no Vulkan Video, and that was the only way of the desktop client. Most chips from before about 2020 have a decoder and no Vulkan Video.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The second way on Windows | the libraries of each maker; **the H.264 decoder of Windows with Direct3D 11** | Each driver of the makers gives its decoder to Windows | One interface for Intel, AMD, NVIDIA and ARM |
+| The second way on Linux | the libraries of each maker; **VA-API** | Intel and AMD have it since long before 2015 | It is the interface that the server uses too |
+| How the client gets the libraries | link them; **look for them when the decoder opens** | The app starts on a system without them | As for Vulkan and VideoToolbox |
+| Who knows the earlier pictures | a library for it; **a file of our own (`slices.rs`)** | It reads whole pictures with I and P slices, which the encoders of a box make. All else is software | The library in use does not give this part to others. FFmpeg is large, and its license is different |
+| Which way is first | the older one; **Vulkan Video** | No change for a computer where it works | It had months of use |
+| A list of good chips | in the code; **only in the guide** | The test with real pictures decides | A list is wrong with each new chip |
+| *Automatic* on Windows | hardware; **software, as before** | A person selects *Hardware* | The decoder of Windows needs use on more computers first |
+| The server | a new encoder; **no change of the encoders** | NVENC, VA-API and Quick Sync serve the same chips | A Radeon with no encoder now says so, and the page shows the name of each chip |
+| The report (D262) | as before; **the graphics chips and the time to decode too** | The report of the laptop did not say which chip it has | Without the name, the cause needed a person at the device |
+
+Sources for the list of chips: the README of `intel/media-driver` (AVC from Broadwell to Panther Lake), the tables `apu-asic-info` and `dgpu-asic-info` of the Linux kernel, the page on NVDEC in Wikipedia, and the notes of AMD for Adrenalin 22.11.2.

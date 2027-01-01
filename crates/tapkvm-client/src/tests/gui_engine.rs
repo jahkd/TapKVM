@@ -370,6 +370,7 @@ fn the_box_gets_a_stream_report_each_ten_seconds() {
         {
             let mut s = r.shared.lock().unwrap();
             (s.frame_seq, s.share_details) = (1, true);
+            s.decode_ms = 6.5;
             s.decoder = Some(crate::decode::State { label: "OpenH264".into(), ..Default::default() });
         }
         r.send(StreamEvent::Connected {
@@ -395,6 +396,7 @@ fn the_box_gets_a_stream_report_each_ten_seconds() {
         assert_eq!((details, reports.len()), (1, 1));
         let r = reports[0];
         assert!(r.seconds >= 10.0 && r.received == 5 && r.dropped >= 2 && r.longest_gap_ms >= 9_900, "{r:?}");
+        assert_eq!(r.decode_ms, 6.5);
         assert_eq!(plain.join().unwrap(), (0, vec![]), "the unencrypted link");
     });
 }
