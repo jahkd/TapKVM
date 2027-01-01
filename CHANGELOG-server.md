@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-01
+
 ### Added
 
 - **The diagnostics of a device stay after it left (D263).** Select *Diagnostics* in *Clients & users*, *Devices*. It shows the last 10 connections of each device, for 30 days at most. It needs a confirmation, and each look is in the audit trail. The box keeps them only if the person at the device allows it, and deletes them when the person turns that off. Apps of 1.7.1 send their details as before, and the box does not keep those.

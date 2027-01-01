@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
 /// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
-const LAST_RELEASE: &str = "1.7.0";
+const LAST_RELEASE: &str = "1.7.1";
 /// A setting that only a later version has.
 const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";
@@ -156,7 +156,8 @@ fn a_step_that_fails_leaves_the_database_as_it_was() {
     const BAD: Step = Step { what: "a mistake", columns: &[], sql: "DELETE FROM users; INSERT INTO not_there VALUES (1)" };
     // A device of a user that is gone: the tables no longer fit together.
     const LOOSE: Step = Step { what: "a loose end", columns: &[], sql: "DELETE FROM users" };
-    let path = copy_fixture(LAST_RELEASE);
+    // Format 0: the steps of this test are its first ones.
+    let path = copy_fixture("1.7.0");
     for (steps, says) in [(&[GOOD, BAD][..], "a mistake"), (&[GOOD, LOOSE][..], "reference")] {
         let c = rusqlite::Connection::open(&path).unwrap();
         let was = shape(&c);
