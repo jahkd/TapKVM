@@ -113,6 +113,9 @@ struct AboutScreen: View {
     }
 }
 
+/// What the box gets then: each part of `Decoding::about` in the engine (D259).
+let sharedDetails = "An admin of the box can then see the version of this app, the system and the model. They also see what decodes the video, and what the video hardware can do. Each ten seconds, the app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture. It has no names, addresses or files. The box forgets it when you disconnect."
+
 struct DiagnosticsScreen: View {
     let m: AppModel
 
@@ -126,6 +129,9 @@ struct DiagnosticsScreen: View {
                     m.say("Copied.")
                 }
             } footer: { Text("What runs on this device, for a fault report. It has no addresses.") }
+            Section {
+                Toggle("Share device details with the box", isOn: Binding(get: { m.shareDetails }, set: m.chooseShareDetails))
+            } footer: { Text(sharedDetails) }
         }
     }
 }

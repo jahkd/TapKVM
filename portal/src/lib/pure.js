@@ -1045,6 +1045,35 @@ export function decoderInfo(answers, software) {
   return { type: "decoder_info", decoder: "WebCodecs", hardware: at >= 0 && !!answers[at].hardware, width: size.width, height: size.height, fps: size.fps };
 }
 
+/** The client_info message (D259): `agent` is navigator.userAgent, `asked` is what the decoder was
+ *  asked for. A browser does not say which decoder it took. */
+export function clientInfo(answers, asked, agent, cores) {
+  const best = DECODER_SIZES.find((_, i) => answers[i]?.hardware);
+  const how = { "prefer-hardware": "the video hardware", "prefer-software": "software" }[asked] || "any decoder";
+  return {
+    type: "client_info", app: "Admin page of TapKVM", system: `${agent}${cores ? `, ${cores} processor cores` : ""}`,
+    playing: asked ? `WebCodecs: the page asked for ${how}` : "",
+    hardware: best ? `Up to ${best.width}×${best.height} at ${best.fps}` : "Not known above 1920×1080 at 30",
+  };
+}
+
+/** The stream_report message of the last ten seconds (D262). `from` is where it starts, or null,
+ *  and `c` has the counters: bytes, received, shown, dropped, errors. */
+export function streamReport(from, now, share, c, longest = 0) {
+  if (!share) return { from: null, report: null };
+  if (!from) return { from: { at: now, c }, report: null };
+  const ms = now - from.at;
+  if (ms < 10_000) return { from, report: null };
+  const n = (k) => Math.max(0, c[k] - from.c[k]);
+  return {
+    from: { at: now, c },
+    report: {
+      type: "stream_report", seconds: ms / 1000, kbps: Math.round(n("bytes") * 8 / ms), received: n("received"), shown: n("shown"),
+      dropped: n("dropped"), errors: n("errors"), longest_gap_ms: Math.round(Math.min(longest, ms)), width: c.width || 0, height: c.height || 0,
+    },
+  };
+}
+
 /** A viewer's decoder, for the list of viewers. */
 export function decoderText(d) {
   if (!d) return "not known: at most 1080p at 30";

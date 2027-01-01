@@ -13,6 +13,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod report;
+pub use report::StreamReport;
+
 pub mod api;
 pub mod audio_out;
 pub mod h264;
@@ -239,6 +242,27 @@ pub enum Control {
         fps: u32,
     },
 
+    /// What runs on the device of this viewer, in words for a person (D259). Sent when the first
+    /// picture shows, and again when one of the texts changes. The server keeps it only while the
+    /// viewer is connected. Ignored by older servers.
+    ClientInfo {
+        /// The app and its version.
+        #[serde(default)]
+        app: String,
+        /// The system, the model and the processor.
+        #[serde(default)]
+        system: String,
+        /// What decodes now, and why it is not the video hardware.
+        #[serde(default)]
+        playing: String,
+        /// The choice of the person, and what the video hardware can do.
+        #[serde(default)]
+        hardware: String,
+    },
+
+    /// The stream of the last ten seconds as this viewer saw it (D262). Ignored by older servers.
+    StreamReport(StreamReport),
+
     /// Remote keyboard/mouse (KVM, D44): ask to control the HDMI source through
     /// the server's USB keyboard/mouse. Admins only; one controller at a time,
     /// a new `kvm_take` takes over. Answered with `kvm_state`.
@@ -434,11 +458,24 @@ impl Control {
     }
     /// Parse a message. Numbers too large for a 32-bit float (`1e39`) would
     /// become infinity; such messages are refused (found by the random-input test).
+    /// The `client_info` to send now, if it is not the one in `told` (D259). Without the consent of the
+    /// person (`share`) nothing goes out. After a withdrawal, one empty message makes the box forget.
+    pub fn client_info(told: &mut Option<Self>, share: bool, now: impl FnOnce() -> Option<Self>) -> Option<Self> {
+        let empty = || Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new() };
+        let next = if share { now() } else { told.is_some().then(empty) };
+        if next.is_none() || next == *told {
+            return None;
+        }
+        told.clone_from(&next);
+        next
+    }
+
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let c: Self = serde_json::from_str(s)?;
         let finite = match &c {
             Control::KvmPointer { x, y, .. } => x.is_finite() && y.is_finite(),
             Control::ClientStats { fps, .. } => fps.is_finite(),
+            Control::StreamReport(r) => r.seconds.is_finite() && r.decode_ms.is_finite(),
             _ => true,
         };
         if !finite {
@@ -523,6 +560,30 @@ mod tests {
             "older servers' status still parses"
         );
         assert_eq!(Control::from_json(&s.to_json()).unwrap(), s);
+    }
+
+    #[test]
+    fn device_details_need_the_consent_of_the_person() {
+        let info =
+            |playing: &str| Control::ClientInfo { app: "a".into(), system: "s".into(), playing: playing.into(), hardware: "h".into() };
+        let mut told = None;
+        assert_eq!(Control::client_info(&mut told, false, || panic!("not even collected")), None);
+        assert_eq!(Control::client_info(&mut told, true, || None), None, "no picture yet");
+        assert_eq!(Control::client_info(&mut told, true, || Some(info("x"))), Some(info("x")));
+        assert_eq!(Control::client_info(&mut told, true, || Some(info("x"))), None, "once");
+        assert_eq!(Control::client_info(&mut told, true, || Some(info("y"))), Some(info("y")), "after a change");
+        let forget = Control::client_info(&mut told, false, || None).unwrap();
+        assert_eq!(forget.to_json(), r#"{"type":"client_info","app":"","system":"","playing":"","hardware":""}"#);
+        assert_eq!(Control::client_info(&mut told, false, || None), None, "once");
+        assert_eq!(Control::client_info(&mut told, true, || Some(info("y"))), Some(info("y")), "allowed again");
+    }
+
+    #[test]
+    fn client_info_message() {
+        let c = Control::ClientInfo { app: "TapKVM 1".into(), system: "Linux".into(), playing: "a".into(), hardware: "b".into() };
+        assert_eq!(c.to_json(), r#"{"type":"client_info","app":"TapKVM 1","system":"Linux","playing":"a","hardware":"b"}"#);
+        assert_eq!(Control::from_json(&c.to_json()).unwrap(), c);
+        assert!(Control::from_json(r#"{"type":"client_info"}"#).is_ok(), "an app can leave out what it does not know");
     }
 
     #[test]
@@ -636,6 +697,14 @@ mod robustness_tests {
                 height: rng.next() as u32,
                 fps: rng.next() as u32,
             },
+            Control::StreamReport(StreamReport {
+                seconds: f(rng),
+                kbps: rng.next() as u32,
+                received: rng.next() as u32,
+                shown: rng.next() as u32,
+                longest_gap_ms: rng.next() as u32,
+                ..Default::default()
+            }),
             Control::Hello { protocol: rng.next() as u8, server_name: s(rng), server_version: s(rng) },
             Control::AuthOk { user: s(rng), role: s(rng), device_id: (rng.below(2) == 0).then(|| rng.next() as i64) },
             Control::AuthError { reason: s(rng) },

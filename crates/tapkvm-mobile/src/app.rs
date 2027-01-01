@@ -29,6 +29,17 @@ pub fn get() -> App {
     APP.get().copied().unwrap_or(App { system: "Android", version: env!("CARGO_PKG_VERSION") })
 }
 
+static DEVICE: OnceLock<String> = OnceLock::new();
+
+/// The system and the model in words, for the details of this viewer on the box (D259). Set once.
+pub fn describe(device: String) {
+    DEVICE.get_or_init(|| device);
+}
+
+pub fn device() -> &'static str {
+    DEVICE.get().map_or("", String::as_str)
+}
+
 /// `TapKVM-Android/1.2.3`, as github.com sees it.
 pub fn agent() -> String {
     let a = get();

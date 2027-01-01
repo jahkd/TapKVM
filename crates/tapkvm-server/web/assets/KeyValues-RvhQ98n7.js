@@ -1,1 +1,0 @@
-import{Dn as e,En as t,Gn as n,On as r,Pn as i,jn as a,pr as o,qn as s}from"./app-iB38v4PS.js";var c={class:`kv`},l=i({__name:`KeyValues`,props:{rows:{}},setup(i){let l=e(()=>i.rows.filter(([,e])=>e!=null&&e!==``));return(e,i)=>(n(),a(`dl`,c,[(n(!0),a(t,null,s(l.value,([e,i])=>(n(),a(t,{key:e},[r(`dt`,null,o(e),1),r(`dd`,null,o(i),1)],64))),128))]))}});export{l as t};

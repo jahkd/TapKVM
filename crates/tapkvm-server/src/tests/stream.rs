@@ -1,7 +1,9 @@
 //! The viewer WebSocket over a real TCP socket (plain ws; TLS is axum-server's job).
 
+use super::perms::web;
 use super::*;
 use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -535,6 +537,70 @@ async fn a_flood_of_decoder_messages_is_harmless() {
     assert_eq!((v["width"].as_u64(), v["height"].as_u64(), v["fps"].as_u64()), (Some(0), Some(8192), Some(240)), "{v}");
     let name = v["name"].as_str().unwrap();
     assert!(name.len() <= 32 && !name.contains('\n'), "{name:?}");
+}
+
+/// The device of a viewer (D259): the list only says that there are details. They need the
+/// confirmation, each look is in the audit trail, and they go with the connection.
+#[tokio::test]
+async fn the_details_of_a_viewer_need_elevation_and_leave_an_audit_entry() {
+    use axum::http::StatusCode as S;
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut ws = authed(addr, &device_token(&app, "tablet").await).await;
+    let info = |playing: &str| Control::ClientInfo {
+        app: "TapKVM for Android 1.7.1".into(),
+        system: "Android 14, secret-model".into(),
+        playing: playing.into(),
+        hardware: "x".repeat(5000),
+    };
+    send(&mut ws, Control::Ping { t: 6 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 6 }) {}
+    assert_eq!(app.hub.viewers_json()[0]["details"], false, "an older app says nothing");
+    send(&mut ws, info("OpenH264\n\u{202e}(software)")).await;
+    send(&mut ws, Control::Ping { t: 7 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 7 }) {}
+
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    let list = a.get("/api/viewers").await.json;
+    assert_eq!(list[0]["details"], true);
+    assert!(!list.to_string().contains("secret-model"), "the list has no device information: {list}");
+    let path = format!("/api/viewers/{}/details", list[0]["id"]);
+    let r = a.post(&path, json!({})).await;
+    assert_eq!(r.status, S::FORBIDDEN, "{}", r.json);
+    assert!(!r.json.to_string().contains("secret-model"));
+    assert!(app.db.audit_list(0, None, "viewer.details").unwrap().is_empty());
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let r = a.post(&path, json!({})).await;
+    assert_eq!((r.status, r.json["system"].as_str()), (S::OK, Some("Android 14, secret-model")), "{}", r.json);
+    assert_eq!(r.json["playing"], "OpenH264(software)", "no control or direction characters");
+    assert_eq!(r.json["hardware"].as_str().unwrap().len(), 300, "a limit for each text");
+    assert_eq!(r.json["stream"]["snapshots"], json!([]), "no report yet: {}", r.json);
+    let rows = app.db.audit_list(0, None, "viewer.details").unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].target.contains("tablet") && !rows[0].target.contains("secret-model"), "{rows:?}");
+
+    let nothing = Control::ClientInfo { app: String::new(), system: String::new(), playing: String::new(), hardware: String::new() };
+    send(&mut ws, nothing).await;
+    send(&mut ws, Control::Ping { t: 8 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 8 }) {}
+    assert_eq!(a.get("/api/viewers").await.json[0]["details"], false, "the person withdrew the consent");
+    assert_eq!(a.post(&path, json!({})).await.status, S::NOT_FOUND);
+    // Many changes do not all count, but a withdrawal does (above).
+    for i in 0..50 {
+        send(&mut ws, info(&format!("again {i}"))).await;
+    }
+    send(&mut ws, Control::Ping { t: 9 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 9 }) {}
+    let r = a.post(&path, json!({})).await;
+    assert_eq!(r.json["playing"], "again 8", "ten changes at once, and one was the first");
+    drop(ws);
+    for _ in 0..200 {
+        if app.hub.viewer_count() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(a.post(&path, json!({})).await.status, S::NOT_FOUND, "gone with the connection");
 }
 
 /// Before the sign-in it is refused like every other message.

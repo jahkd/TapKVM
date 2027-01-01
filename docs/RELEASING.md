@@ -142,6 +142,18 @@ No script deletes a release or a tag.
 - For a full release, make the two release commits directly one after the other. Then you do the checks one time, and each tag goes on the commit of its part.
 - `scripts/check.sh` compares the tests with the last release tag (docs/TESTING.md §1b). After a tag, remove the lines in `scripts/lib/test-exceptions.txt`. If the second part gets its tag on a later commit, remove them before that tag.
 
+## The database
+
+Do this for each server release, before the release commit (D260):
+
+1. Did the tables change after the last release? Then `db/migrate.rs` must have a new step at the end of `STEPS`. Never change a released step.
+2. Make the database of the release before for the tests: `python3 crates/tapkvm-server/src/tests/fixtures/make.py <version>`. First add its tag to `RELEASES` in that file, and set `LAST` there and `LAST_RELEASE` in `tests/upgrade.rs`.
+3. Run `cargo test -p tapkvm-server upgrade`. The tests open the database of each older release. They compare its tables with those of a new one. They also do a step back to the release before.
+4. `scripts/release-check.sh` installs the release before in a container and updates it.
+5. On a device, look at the audit trail after the update. `db.migrated` has the old and the new format. If the format did not change, there is no entry.
+
+If step 3 fails because a fixture is missing, the gate fails too. Do not remove the older fixtures: a box can come from each release.
+
 ## Before you tag
 
 ### The checks of CI on this PC (D184)

@@ -83,10 +83,16 @@ fn text(env: &mut jni::Env, s: &JString) -> jni::errors::Result<String> {
     s.try_to_string(env)
 }
 
-export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JObject<'l>, model: JString<'l>| -> () {
+export!(Java_org_tapkvm_android_Engine_start, |env,
+                                               dir: JString<'l>,
+                                               sealer: JObject<'l>,
+                                               model: JString<'l>,
+                                               device: JString<'l>|
+ -> () {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
     tapkvm_mobile::app::set(tapkvm_mobile::app::App { system: "Android", version: env!("CARGO_PKG_VERSION") });
     let (dir, model) = (text(env, &dir)?, text(env, &model)?);
+    tapkvm_mobile::app::describe(text(env, &device)?);
     let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
     let sink: live::Sink = std::sync::Arc::new(window().clone());
     tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| tapkvm_mobile::nearby::find(fp, full).unwrap_or_default()));
@@ -119,6 +125,11 @@ export!(Java_org_tapkvm_android_Engine_videoHardware, |env, limits: JString<'l>|
 
 export!(Java_org_tapkvm_android_Engine_sound, |_env, on: jboolean, volume: jint| -> () {
     with(|e| e.sound.set(on, u32::try_from(volume).unwrap_or(0)));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_shareDetails, |_env, on: jboolean| -> () {
+    with(|e| e.decoding.share.store(on, std::sync::atomic::Ordering::Relaxed));
     Ok(())
 });
 

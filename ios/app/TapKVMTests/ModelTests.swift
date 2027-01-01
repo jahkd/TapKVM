@@ -106,6 +106,16 @@ struct ListTests {
         #expect(m.screen == .boxes)
     }
 
+    @Test func theBoxGetsDeviceDetailsOnlyAfterAConsent() {
+        #expect(!m.shareDetails && b.e.calls("shareDetails").isEmpty)
+        m.chooseShareDetails(true)
+        #expect(b.e.calls("shareDetails").last == "shareDetails on=true")
+        #expect(AppModel(engine: b.e, prefs: b.prefs).shareDetails)
+        m.chooseShareDetails(false)
+        #expect(b.e.calls("shareDetails").last == "shareDetails on=false")
+        #expect(!AppModel(engine: b.e, prefs: b.prefs).shareDetails)
+    }
+
     @Test func choicesAreKept() {
         m.chooseTheme(.dark)
         m.chooseDecoding(.software)

@@ -259,8 +259,11 @@ impl Player {
         self.resampler.process(&pcm, pcm.len() / 2, 48_000.0 / f64::from(d.rate) * q.speed(), 2, &mut out);
         q.push(&out);
         let text = format!("{} of {} ms, {} gaps", q.ms(q.level()), q.ms(q.target()), q.underruns);
+        let (gaps, buffer) = (q.underruns, q.ms(q.level()));
         drop(q);
         self.say(text);
+        let mut s = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+        (s.sound_gaps, s.sound_buffer_ms) = (gaps, buffer);
         Ok(())
     }
 }

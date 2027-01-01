@@ -79,6 +79,8 @@ struct Frame {
 
 #[derive(Default)]
 struct Shared {
+    /// The person lets the box show the details of this computer (D259).
+    share_details: bool,
     frame: Option<Frame>,
     frame_seq: u64,
     /// Video clock: pts of the last displayed frame and when it was displayed.
@@ -557,6 +559,9 @@ fn route(
     let mut dropping = false;
     // What the box knows about the decoder.
     let mut told: Option<Control> = None;
+    // What the box knows about this computer (D259).
+    let mut described: Option<Control> = None;
+    let (mut meter, mut all_frames, mut all_bytes) = (tapkvm_proto::report::Meter::default(), 0u64, 0u64);
     let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
     while let Some(ev) = rx.blocking_recv() {
         match ev {
@@ -565,7 +570,7 @@ fn route(
                     if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
             }
             StreamEvent::Connected { server_name, user, version, role, encrypted, tunnel } => {
-                told = None;
+                (told, described, meter) = (None, None, Default::default());
                 vtx.start();
                 let mut s = shared.lock().unwrap();
                 s.conn = ConnInfo { version, role, encrypted: Some(encrypted), tunnel };
@@ -653,6 +658,9 @@ fn route(
             StreamEvent::Video { keyframe, discontinuity, generation: g, pts_us, data } => {
                 frames += 1;
                 bytes += data.len() as u64;
+                all_frames += 1;
+                all_bytes += data.len() as u64;
+                meter.packet(Instant::now());
                 let reset = discontinuity || generation.is_some_and(|x| x != g);
                 generation = Some(g);
                 record(shared, |r| r.video(keyframe, reset, pts_us, &data));
@@ -695,6 +703,27 @@ fn route(
             if now.is_some() && now != told {
                 let _ = now.clone().map(|m| out_tx.send(m));
                 told = now;
+            }
+            let about = || s.decoder.as_ref().filter(|_| s.frame_seq > 0).map(crate::decode::State::about);
+            // Never over the unencrypted link (D262).
+            let share = s.share_details && s.conn.encrypted == Some(true);
+            if s.connected {
+                if let Some(m) = Control::client_info(&mut described, share, about) {
+                    let _ = out_tx.send(m);
+                }
+                let counters = tapkvm_proto::report::Counters {
+                    bytes: all_bytes,
+                    received: all_frames,
+                    shown: s.frame_seq,
+                    dropped: s.skipped,
+                    errors: s.decode_errors,
+                    sound_gaps: audio.as_ref().map_or(0, |a| a.stats.underruns),
+                };
+                if let Some(mut r) = meter.report(Instant::now(), share, counters) {
+                    (r.width, r.height) = s.video.as_ref().map_or((0, 0), |v| (v.width, v.height));
+                    r.sound_buffer_ms = s.audio_stats.buffer_ms;
+                    let _ = out_tx.send(Control::StreamReport(r));
+                }
             }
         }
         if since.elapsed() >= Duration::from_secs(1) {
@@ -1326,10 +1355,11 @@ impl TapKvmApp {
         self.screen = Screen::Player;
     }
 
-    /// The setting Video decoding, for the decoder thread.
+    /// The settings of Video decoding and of the device details, for the threads of the stream.
     fn pass_on_decoding(&self) {
         use crate::decode::{AUTOMATIC_USES_HARDWARE, Want};
         self.decoding.set(Want::of(self.cfg.app.video_decoding, AUTOMATIC_USES_HARDWARE));
+        self.shared.lock().unwrap().share_details = self.cfg.app.share_details;
     }
 
     /// A display that nobody sits at. Out of full screen, a person uses the window.

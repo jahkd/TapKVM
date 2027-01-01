@@ -25,6 +25,8 @@
 use tapkvm_proto::audio_out;
 #[cfg(any(feature = "gui", test))]
 mod avsync;
+#[cfg(feature = "gui")]
+mod computer;
 mod config;
 #[cfg(feature = "gui")]
 mod decode;

@@ -34,7 +34,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Sound | `audio.rs`, `pipeline/audio.rs` |
 | Sign-in, authenticator, permissions | `auth.rs`, `totp.rs`, `perm.rs`, and the guards `need()` and `need_elev()` in `api/` |
 | API and WebSocket protocol | `api/`, docs/PROTOCOL.md, `crates/tapkvm-proto/src/` |
-| Database, flush, audit chain | `db/` |
+| Database, flush, audit chain | `db/`. Each change of the tables is a new step in `db/migrate.rs` (D260) |
 | Root work | `netctl.rs` (requests), `netd/`, `netd_admin/`, `netd_*.rs` |
 | Admin command line and settings | `cli.rs`, `control.rs`, `config_schema.rs` |
 | Remote keyboard and mouse, adapters, typed text, virtual media | `kvm/`, `netd_kvm.rs`, `firmware/`, `portal/src/pages/preview.vue` |
@@ -57,7 +57,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D258). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D262). Search for the D-number in the code |
 
 ## Commands
 
@@ -107,6 +107,7 @@ scripts/build-all.sh                # release builds in dist/prod/bin/<platform>
 10. **Text for people follows ASD-STE100.** `scripts/lib/check-ste.sh` and `scripts/lib/check-docs.sh` check it. The state of tests on real devices has one place, the table in docs/TESTING.md §4.
 11. **Before a release tag, GitHub must analyse the commit** (D149). `scripts/release-github.sh push-main` pushes `main` without the tag, waits for CodeQL and lists the open alerts. Correct each alert in code, then tag. Dismiss no alert without the OK of the owner. Steps: docs/RELEASING.md.
 12. **The server and the clients have separate releases** (D179, D190), with the tags `server-v…` and `client-v…`. "Latest" on GitHub is always the newest joint release `v…` (D199), or old programs find no update. Keep the older tags and releases.
+13. **Each server release proves the database (D260).** Before the release commit, run `crates/tapkvm-server/src/tests/fixtures/make.py` for the release before. Set `LAST_RELEASE` in `tests/upgrade.rs`. Then run `cargo test -p tapkvm-server upgrade`. All steps are in docs/RELEASING.md, *The database*.
 
 ## Where to write what
 
@@ -123,6 +124,7 @@ The records are part of the change (D37):
 ## Gotchas (lessons from failures)
 
 - **Stream handshake:** a client sends nothing before `auth_ok`. The server sends a `ping` directly after it, so clients and test helpers must answer or skip pings.
+- **Database changes go in `db/migrate.rs` (D260).** Add a step at the end of `STEPS`, and never change a released step. Add a table, or a column with a default: the version before must still work with the database. Then add the line of the new format in `tests/upgrade.rs`.
 - **The admin page is in the binary.** After a change in `portal/`, run `scripts/build-portal.sh` and commit `crates/tapkvm-server/web/` too. Never edit the files in `web/`. Then build the server again.
 - **A rule that the server also has goes in `portal/src/lib/pure.js`** and gets a case in `crates/tapkvm-server/src/tests/js.rs`. `cargo test` runs the cases (D68). It must not use `document`, `window`, `fetch`, timers or the clock.
 - **`authorized_keys`:** never write it again from parsed keys. Use `add_keys_to_text` and `remove_key_from_text`, which keep unknown lines.

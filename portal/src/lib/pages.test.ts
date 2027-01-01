@@ -35,5 +35,5 @@ describe('the page an address opens', () => {
 it('has each page and sub-page of the menu once', () => {
   const all = pages.flatMap((p) => [p.name, ...(p.subs ?? []).map((s) => `${p.name}/${s.name}`)])
   expect(new Set(all).size).toBe(all.length)
-  expect(all).toHaveLength(8 + 9 + 3 + 6)
+  expect(all).toHaveLength(8 + 9 + 4 + 6)
 })

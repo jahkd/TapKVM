@@ -1,6 +1,6 @@
 /** The picture and the sound of the live preview: the client side of docs/PROTOCOL.md, with WebCodecs. */
 import { type ShallowRef, shallowRef } from 'vue'
-import { DECODER_SIZES, audioSchedule, decoderConfigs, decoderInfo, frameGate, previewSilent } from './pure.js'
+import { DECODER_SIZES, audioSchedule, clientInfo, decoderConfigs, decoderInfo, frameGate, previewSilent, streamReport } from './pure.js'
 
 const configs = (v: unknown, software: boolean) => decoderConfigs(v, software) as VideoDecoderConfig[]
 
@@ -12,6 +12,9 @@ export interface KvmState { you: boolean; mode: string; available: boolean; cont
 export const NO_KVM: KvmState = { you: false, mode: 'absolute', available: false, controller: null }
 
 const DECODER_KEY = 'tapkvm.pv.dec'
+const SHARE_KEY = 'tapkvm-share-details'
+/** HTTPS, or the page that an app opens on its own device and carries in its encrypted connection (D185, D262). */
+const encrypted = window.isSecureContext !== false
 /** The sound that this person wants. The box can have no sound for a time (D134). */
 export const wantAudio = shallowRef(true)
 
@@ -27,6 +30,7 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
   const typed = shallowRef('')
   const stats = shallowRef('')
   const software = shallowRef(localStorage.getItem(DECODER_KEY) === 'software')
+  const share = shallowRef(localStorage.getItem(SHARE_KEY) === 'yes')
   const decoderNote = shallowRef('')
 
   let ws: WebSocket | null = null
@@ -39,7 +43,12 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
   let reason = ''
   let setups = 0
   let errors: number[] = []
+  let answers: any[] = []
+  let asked = ''
   let frames = 0, bytes = 0, counted = 0, statsTimer = 0
+  // For the report each ten seconds: these only go up while a connection lasts.
+  let total = { bytes: 0, received: 0, shown: 0, dropped: 0, errors: 0 }, reportFrom: ReturnType<typeof streamReport>['from'] = null
+  let lastPacket = 0, longest = 0
 
   const send = (o: unknown) => { if (ws?.readyState === 1) ws.send(JSON.stringify(o)) }
   const supported = async (c: VideoDecoderConfig) => { try { return (await VideoDecoder.isConfigSupported(c)).supported === true } catch { return false } }
@@ -65,8 +74,21 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
   async function sendDecoder() {
     const sock = ws
     if (!sock) return
-    const answers = software.value ? [] : await Promise.all(DECODER_SIZES.map(askBrowser))
-    if (ws === sock) send(decoderInfo(answers, software.value))
+    const all = software.value ? [] : await Promise.all(DECODER_SIZES.map(askBrowser))
+    if (ws !== sock) return
+    answers = all
+    send(decoderInfo(answers, software.value))
+    sendClient()
+  }
+  /** What this browser is, only if the person allows it (D259). An empty message: the box forgets it. */
+  function sendClient() {
+    if (share.value && encrypted) send(clientInfo(answers, asked, navigator.userAgent, navigator.hardwareConcurrency))
+  }
+  function setShare(on: boolean) {
+    share.value = on
+    localStorage.setItem(SHARE_KEY, on ? 'yes' : '')
+    if (on) sendClient()
+    else send({ type: 'client_info' })
   }
 
   async function setupVideo(v: VideoInfo) {
@@ -86,11 +108,13 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
         }
         frame.close()
         frames++
+        total.shown++
         picture.value = true
       },
       error: (e) => {
         // A new decoder, but never in a tight loop.
         console.warn('video decoder error', e)
+        total.errors++
         const now = performance.now()
         errors = errors.filter((t) => now - t < 10_000).concat(now)
         gate = {}
@@ -100,6 +124,8 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
     })
     dec.configure(conf)
     vdec = dec
+    asked = conf.hardwareAcceleration ?? 'no-preference'
+    sendClient()
     gate = {}
   }
 
@@ -143,10 +169,18 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
     const timestamp = Number(dv.getBigUint64(8))
     const data = new Uint8Array(buf, HEADER)
     bytes += buf.byteLength
+    total.bytes += buf.byteLength
+    if (kind === 1) {
+      const now = performance.now()
+      if (lastPacket) longest = Math.max(longest, now - lastPacket)
+      lastPacket = now
+      total.received++
+    }
     if (kind === 1 && vdec?.state === 'configured') {
       const key = (flags & 1) !== 0
       gate = frameGate(gate, { key, gen, restart: (flags & 4) !== 0, queue: vdec.decodeQueueSize })
       if (gate.decode) vdec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp, data }))
+      else total.dropped++
     } else if (kind === 2 && adec?.state === 'configured' && state.value?.input === 'locked') {
       adec.decode(new EncodedAudioChunk({ type: 'key', timestamp, data }))
     }
@@ -217,6 +251,7 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
     }
     sock.onclose = () => { if (ws === sock) stop(reason || 'Connection closed') }
     counted = performance.now(); frames = 0; bytes = 0
+    total = { bytes: 0, received: 0, shown: 0, dropped: 0, errors: 0 }; reportFrom = null; lastPacket = 0; longest = 0
     statsTimer = window.setInterval(() => {
       const now = performance.now(), dt = (now - counted) / 1000
       // A connection that is dead in one direction gives no error.
@@ -226,6 +261,11 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
       stats.value = `${fps.toFixed(0)} fps · ${((bytes * 8) / dt / 1e6).toFixed(1)} Mbps`
       send({ type: 'client_stats', fps, dropped: 0, buffer_ms: 0 })
       frames = 0; bytes = 0; counted = now
+      const c = { ...total, width: video.value?.width, height: video.value?.height }
+      const next = streamReport(reportFrom, now, share.value && encrypted, c, Math.max(longest, lastPacket ? now - lastPacket : 0))
+      if (next.report) send(next.report)
+      if (next.report || !reportFrom) longest = 0
+      reportFrom = next.from
     }, 1000)
   }
   function setSoftware(on: boolean) {
@@ -234,5 +274,5 @@ export function useStream(canvas: Readonly<ShallowRef<HTMLCanvasElement | null>>
     if (video.value) void setupVideo(video.value)
     void sendDecoder()
   }
-  return { running, picture, overlay, hint, video, state, kvm, typed, stats, software, decoderNote, send, start, stop, setSoftware }
+  return { running, picture, overlay, hint, video, state, kvm, typed, stats, software, share, decoderNote, send, start, stop, setSoftware, setShare }
 }

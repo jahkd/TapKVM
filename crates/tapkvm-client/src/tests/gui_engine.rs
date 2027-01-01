@@ -312,6 +312,92 @@ fn the_box_is_told_which_decoder_is_in_use() {
     assert_eq!(told(&mut r, "the full claim"), ("openh264".into(), false, 1920));
 }
 
+/// The details of this computer go to the box only while the person allows it (D259).
+#[test]
+fn the_box_gets_device_details_only_with_consent() {
+    let mut r = router(None, 16);
+    let connected = || StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.7.1".into(),
+        role: "admin".into(),
+        encrypted: true,
+        tunnel: false,
+    };
+    let mut pts = 0;
+    let mut told = |r: &mut Router| {
+        pts += 1;
+        r.send(video(true, false, 1, pts));
+        r.send(StreamEvent::Connecting { attempt: 7 });
+        r.wait("the router had the packet", |s| s.connection.contains("attempt 7"));
+        r.shared.lock().unwrap().connection.clear();
+        std::iter::from_fn(|| r.out.try_recv().ok())
+            .filter_map(|c| match c {
+                Control::ClientInfo { app, playing, .. } => Some((app, playing)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    {
+        let mut s = r.shared.lock().unwrap();
+        s.frame_seq = 1;
+        s.decoder = Some(crate::decode::State { label: "OpenH264".into(), why: Some("no chip".into()), ..Default::default() });
+    }
+    r.send(connected());
+    assert_eq!(told(&mut r), [], "nothing without the consent");
+    r.shared.lock().unwrap().share_details = true;
+    let first = told(&mut r);
+    assert_eq!(first.len(), 1, "once: {first:?}");
+    assert!(first[0].0.starts_with("TapKVM for computers "), "{first:?}");
+    assert_eq!(first[0].1, "OpenH264. The graphics chip is not used: no chip");
+    r.shared.lock().unwrap().share_details = false;
+    assert_eq!(told(&mut r), [(String::new(), String::new())], "the box forgets it, once");
+    assert_eq!(told(&mut r), []);
+}
+
+/// Each ten seconds, with the same consent, and never over the unencrypted link (D262).
+#[test]
+fn the_box_gets_a_stream_report_each_ten_seconds() {
+    let run = |encrypted: bool| {
+        let mut r = router(None, 16);
+        let step = |r: &mut Router, pts: u64| {
+            r.send(video(true, false, 1, pts));
+            r.send(StreamEvent::Connecting { attempt: 7 });
+            r.wait("the router had the packet", |s| s.connection.contains("attempt 7"));
+            r.shared.lock().unwrap().connection.clear();
+        };
+        {
+            let mut s = r.shared.lock().unwrap();
+            (s.frame_seq, s.share_details) = (1, true);
+            s.decoder = Some(crate::decode::State { label: "OpenH264".into(), ..Default::default() });
+        }
+        r.send(StreamEvent::Connected {
+            server_name: "Rack".into(),
+            user: "ann".into(),
+            version: "1.7.1".into(),
+            role: "admin".into(),
+            encrypted,
+            tunnel: encrypted, // the internet way is encrypted too
+        });
+        (1..=4).for_each(|i| step(&mut r, i));
+        r.shared.lock().unwrap().skipped = 2;
+        std::thread::sleep(tapkvm_proto::report::EACH);
+        step(&mut r, 5);
+        let sent: Vec<Control> = std::iter::from_fn(|| r.out.try_recv().ok()).collect();
+        let details = sent.iter().filter(|c| matches!(c, Control::ClientInfo { .. })).count();
+        let reports = sent.iter().filter_map(|c| if let Control::StreamReport(r) = c { Some(*r) } else { None }).collect::<Vec<_>>();
+        (details, reports)
+    };
+    std::thread::scope(|t| {
+        let plain = t.spawn(|| run(false));
+        let (details, reports) = run(true);
+        assert_eq!((details, reports.len()), (1, 1));
+        let r = reports[0];
+        assert!(r.seconds >= 10.0 && r.received == 5 && r.dropped >= 2 && r.longest_gap_ms >= 9_900, "{r:?}");
+        assert_eq!(plain.join().unwrap(), (0, vec![]), "the unencrypted link");
+    });
+}
+
 /// The decoder thread hears of a new connection from the shared state.
 #[test]
 fn a_new_connection_opens_the_graphics_chip_again() {

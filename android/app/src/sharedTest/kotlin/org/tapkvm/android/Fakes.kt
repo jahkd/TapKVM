@@ -47,6 +47,7 @@ class FakeEngine : EngineApi {
     override fun look(screen: IntArray) = look.invoke(screen)
     override fun videoHardware(limits: String) { calls += "videoHardware $limits" }
     override fun videoDecoding(choice: String) { calls += "videoDecoding $choice" }
+    override fun shareDetails(on: Boolean) { calls += "shareDetails $on" }
     override fun sound(on: Boolean, volume: Int) { calls += if (on) "sound $volume" else "sound off" }
     override fun automaticUsesHardware() = false
     override fun open(address: String) = open.also { calls += "open $address" }

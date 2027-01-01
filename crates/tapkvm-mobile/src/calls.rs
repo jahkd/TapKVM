@@ -87,6 +87,7 @@ pub fn call(engine: &Mutex<Engine>, name: &str, args: &str) -> Option<String> {
         "remove" => lock().remove(a.text("address")),
         "videoHardware" => lock().decoding.set_caps(a.text("limits")),
         "videoDecoding" => lock().decoding.choose(Choice::named(a.text("choice"))),
+        "shareDetails" => lock().decoding.share.store(a.on("on"), std::sync::atomic::Ordering::Relaxed),
         "sound" => lock().sound.set(a.on("on"), a.whole("volume").max(0) as u32),
         "close" => lock().close(),
         "pointer" => lock().pointer(a.number("x") as f32, a.number("y") as f32, a.buttons(), a.wheel()),

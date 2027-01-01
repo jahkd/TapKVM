@@ -16,7 +16,7 @@ import { useStream, wantAudio } from '@/lib/stream'
 
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
 const player = useTemplateRef<HTMLElement>('player')
-const { running, picture, overlay, hint, video, state, kvm, typed, stats, software, decoderNote, send, start, stop, setSoftware } = useStream(canvas)
+const { running, picture, overlay, hint, video, state, kvm, typed, stats, software, share, decoderNote, send, start, stop, setSoftware, setShare } = useStream(canvas)
 
 const SCALE_KEY = 'tapkvm.pv.scale'
 const MODES = [['stretch', 'Stretch'], ['fit', 'Fit'], ['fill', 'Fill (crop)']] as const
@@ -29,6 +29,7 @@ const help = shallowRef('')
 const HELP: Record<string, string> = {
   picture: 'How the picture fills its space: Stretch uses all of it (the shape changes), Fit keeps the shape with bars, Fill keeps the shape and cuts the edges.',
   decoding: 'Select Software if the picture is green, broken or black only in this browser. It uses the processor of this computer. This preview then gets at most 1080p at 30. Without a second stream, all viewers get the same while it is open. The choice stays in this browser.',
+  share: 'An admin of the box can then see the name and version of this browser and its system. They also see the number of processor cores, and what the video hardware can do. Each ten seconds, this page also sends numbers about the stream, and no picture. The box forgets all of it when the preview stops. The choice stays in this browser.',
   screen: 'While you control the source, Chrome and Edge also capture keys like Ctrl+W and Alt+Tab for it in full screen. Press Esc to leave.',
 }
 const toggleHelp = (what: string) => { help.value = help.value === what ? '' : what }
@@ -102,6 +103,7 @@ const power = useLoad(() => api('/api/power'), { perm: 'power.control' })
       <label class="check">picture <select id="pv-scale" v-model="scale" class="field" @change="letGo"><option v-for="[v, t] in MODES" :key="v" :value="v">{{ t }}</option></select></label><button type="button" class="hint-btn" :aria-expanded="help === 'picture'" aria-label="More about the picture" @click="toggleHelp('picture')">?</button>
       <label class="check">video decoding <select id="pv-dec" class="field" :value="software ? 'software' : 'auto'" @change="setSoftware(($event.target as HTMLSelectElement).value === 'software'); letGo($event)"><option value="auto">Automatic</option><option value="software">Software</option></select></label><button type="button" class="hint-btn" :aria-expanded="help === 'decoding'" aria-label="More about video decoding" @click="toggleHelp('decoding')">?</button>
       <span id="pv-dec-note" class="muted small" role="status">{{ decoderNote }}</span>
+      <label class="check"><input id="pv-share" type="checkbox" :checked="share" @change="setShare(($event.target as HTMLInputElement).checked); letGo($event)"> share device details</label><button type="button" class="hint-btn" :aria-expanded="help === 'share'" aria-label="More about device details" @click="toggleHelp('share')">?</button>
       <button id="kvm-fs" class="btn btn-sm" type="button" @click="toggleFull">Full screen</button><button type="button" class="hint-btn" :aria-expanded="help === 'screen'" aria-label="More about full screen" @click="toggleHelp('screen')">?</button>
       <span class="flex-1" /><span id="pv-stats" class="muted">{{ stats }}</span>
     </div>

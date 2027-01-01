@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 
 - **More buttons and keys go to the source (D246).** Each app sends the back and forward buttons of a mouse, and F13 to F24. On phones and tablets, the keys of Japanese and Korean keyboards work too. On Android, the media keys do. The box needs 1.7.1, and *The source is: A computer* in its settings.
+- **Share device details with the box (D259).** An admin can then see what decodes the video on this device, and why. It is off by default, and its text lists what goes out. With it, the app also sends numbers about the stream each ten seconds, and no picture (D262).
 - **Video decoding shows what decodes now, and why (D249).** Before, *Hardware* stayed selected after a fault, and nothing said that software did the work.
 
 ### Changed

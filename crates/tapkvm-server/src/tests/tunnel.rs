@@ -133,6 +133,41 @@ async fn the_tunnel_serves_the_apps_api_end_to_end() {
     assert!(through(addr, Some("203.0.113.7"), &wrong, &get("/api/info")).await.unwrap_err().contains("pin"));
 }
 
+/// The details of a device and the stream reports also come through the tunnel (D259, D262). They
+/// are inside the TLS of the app: what the tunnel carries has no readable part of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn details_and_reports_come_through_the_tunnel() {
+    use tapkvm_proto::{Control, StreamReport};
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let token = app_token(&app, "viewer", crate::tests::VIEWER_PW.as_str(), "tablet").await;
+    let tls = dial(listener(app.clone()).await, Some("203.0.113.7"), &fp).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async("ws://pi/api/stream", tls).await.unwrap();
+    let text = |c: Control| WsMsg::Text(c.to_json().into());
+    ws.send(text(Control::Auth { token })).await.unwrap();
+    let wait = async |ws: &mut tokio_tungstenite::WebSocketStream<AppTls>, want: fn(&Control) -> bool| {
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(10), ws.next()).await.expect("an answer").unwrap().unwrap();
+            if let WsMsg::Text(t) = m
+                && want(&Control::from_json(&t).unwrap())
+            {
+                return;
+            }
+        }
+    };
+    wait(&mut ws, |c| matches!(c, Control::AuthOk { .. })).await;
+    let me = Control::ClientInfo { app: "TapKVM".into(), system: "Android 14".into(), playing: "OpenH264".into(), hardware: "none".into() };
+    for c in [me, Control::StreamReport(StreamReport { seconds: 10.0, ..Default::default() }), Control::Ping { t: 3 }] {
+        ws.send(text(c)).await.unwrap();
+    }
+    wait(&mut ws, |c| matches!(c, Control::Pong { t: 3 })).await;
+    let id = app.hub.viewers_json()[0]["id"].as_u64().unwrap();
+    assert_eq!(app.hub.about(id).unwrap().system, "Android 14");
+    let r = app.hub.reports(id).expect("the box takes reports from this viewer");
+    assert_eq!(r["snapshots"], serde_json::json!([]), "one in the first 8 seconds does not count");
+}
+
 /// A tunnelled client is its real (Cloudflare-reported) address, never local:
 /// what it does is logged with that address, and the unencrypted stream (local
 /// network only, D62) is refused before anything else.

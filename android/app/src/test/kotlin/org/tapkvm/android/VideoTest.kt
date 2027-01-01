@@ -81,6 +81,23 @@ class VideoTest {
     }
 
     @Test
+    fun theBoxGetsDeviceDetailsOnlyAfterAConsent() {
+        val e = FakeEngine()
+        val prefs = MapPrefs()
+        val m = AppModel(e, AtOnce, prefs)
+        assertFalse(m.shareDetails)
+        assertFalse(e.calls.any { "shareDetails" in it })
+        m.chooseShareDetails(true)
+        assertEquals("shareDetails true", e.calls.last())
+        val next = FakeEngine()
+        assertTrue(AppModel(next, AtOnce, prefs).shareDetails)
+        assertTrue("a new start tells it too", "shareDetails true" in next.calls)
+        m.chooseShareDetails(false)
+        assertEquals("the box forgets them", "shareDetails false", e.calls.last())
+        assertFalse(AppModel(FakeEngine(), AtOnce, prefs).shareDetails)
+    }
+
+    @Test
     fun theChoiceIsKeptAndTheEngineKnowsIt() {
         val e = FakeEngine()
         val prefs = MapPrefs()

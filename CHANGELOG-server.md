@@ -14,18 +14,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 
 - **TapKVM updates a Pico over the serial wires (D248).** The Pico stays in the source, and nobody presses a button. *Settings → Remote control* shows the version on the board. A power cut does no harm, because the old firmware stays until the new one is checked. The first installation of 1.7.1 on a Pico needs the button one more time ([firmware](firmware/README.md)).
-- **A setting for a source that is a computer (D246).** *The source is: A computer* gives a Pico a keyboard that a BIOS accepts, five mouse buttons, F13 to F24, Japanese and Korean keys, and media keys. A key wakes a computer that sleeps.
+- **A setting for a source that is a computer (D246).** *The source is: A computer* gives a Pico a keyboard that a BIOS accepts, and five mouse buttons. It also has F13 to F24, media keys, and Japanese and Korean keys. A key wakes a computer that sleeps.
 - **TapKVM changes the speed of a CH9329 (D247)**, and it says why the module refused a command.
 - **Pico W and Pico 2 W** use the files of the Pico and the Pico 2.
 - **`setup-pi.sh --serial-adapter` sets up a Raspberry Pi 5, 400 and 500 (D253).**
+- **The dashboard shows the device of a viewer, if the person there allows it (D259).** *Details* in *Connected viewers* has the app, the system, the decoder in use and the reason. It needs a confirmation, and each look is in the audit trail.
+- **The box reads the stream of a viewer (D262).** With the same switch, an app sends numbers about its stream each ten seconds. *Details* says in words what is wrong, and what to do. The box checks each report.
+- **A SOC 2 page (D261).** *Security checks → SOC 2* shows the state of each criterion, what needs attention, the audit trail and the files for an auditor.
 - **The dashboard shows the sound rate of the source, and silence (D251).** With a C790, *Copy protection* says if the source protects its video with HDCP (D258).
 
 ### Changed
 
+- **A safer change of the database at an update (D260).** The database knows its format. TapKVM changes a database of each older version completely or not at all, and keeps a copy for 30 days.
 - **The test of the adapter names the fault (D253).** It finds wires that touch each other, a wrong speed and the other kind of adapter. It also finds an adapter that answered before and is silent now. One-way wiring works as before.
 
 ### Fixed
 
+- **The tabs *Events* and *Audit trail* have space between them (D261).** The same style was missing in *Lynis* and *Files*.
 - **Sound had a wrong pitch and gaps with some sources (D251).** A DVR with 32000 samples a second was recorded as 48000. Now the box records at the rate of the source and converts it.
 - **The setup hotspot opens its page on phones that did not show it (D252).** If it does not open, `http://tapkvm.setup` is the address.
 - **Clicks of the relative mouse work on a DVR with an old Linux (D254).** With the Pico firmware of 1.7.0, the pointer moved and the clicks did nothing. Copy the new firmware to the Pico.

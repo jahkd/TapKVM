@@ -123,6 +123,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
   - on `admin flush` / **Save to disk now** (Dashboard → Storage & integrity).
 - Each write is **hash-verified**, and the previous file is kept as `tapkvm.db.prev`.
 - A power cut loses at most ~10 s of account changes or ~10 min of log lines.
+- **After an update (D260):** the file has the number of its format. TapKVM changes an older database in RAM, all steps or none, and the audit trail says `db.migrated`. The database from before stays for 30 days as `tapkvm.db.before-update`. If a step fails, the file does not change, and the updater goes back to the version before.
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, and keeps the damaged file as `tapkvm.db.corrupt-<time>`. The bell, the alert channels and the audit trail (`db.recovered`) say so. If both saves are damaged, TapKVM starts empty (`db.lost`).
 - **Checked while it runs:** the job *Check system health* (each hour) reads both saves from the disk and compares them with their SHA-256 checksums. If one changed, TapKVM writes it again from RAM, and the bell and the audit trail say so (`db.repaired`). System → Health shows the result, and also checks the certificate file.
 - **What a checksum does not prove:** it finds damage, not a person with root access who changes the file and its checksum. The audit trail is a chain of hashes (*Verify*), and backups are encrypted and authenticated.

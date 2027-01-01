@@ -129,6 +129,11 @@ pub struct Stats {
     pub frames_in: u64,
     pub frames_decoded: u64,
     pub decode_errors: u64,
+    /// Packets left out because the decoder was behind.
+    pub dropped: u64,
+    /// How often the sound had nothing to play, and what waits now.
+    pub sound_gaps: u64,
+    pub sound_buffer_ms: u32,
     /// The size of the last picture.
     pub size: (usize, usize),
     /// The decoder in use, and why it is not the hardware when that failed.
@@ -334,6 +339,7 @@ impl Session {
                 self.last_gen = Some(h.generation);
                 if self.need_key && !h.is_keyframe() {
                     // It refers to the lost picture: the decoder would only smear it.
+                    s.dropped += 1;
                     return None;
                 }
                 if h.is_keyframe() {
@@ -368,6 +374,29 @@ pub struct Frame {
     pub h: usize,
     pub rgba: Vec<u8>,
     pub seq: u64,
+}
+
+impl Stats {
+    fn counters(&self) -> tapkvm_proto::report::Counters {
+        tapkvm_proto::report::Counters {
+            bytes: self.bytes,
+            received: self.frames_in,
+            shown: self.frames_decoded,
+            dropped: self.dropped,
+            errors: self.decode_errors,
+            sound_gaps: self.sound_gaps,
+        }
+    }
+    /// What is not a counter.
+    fn complete(&self, r: tapkvm_proto::StreamReport) -> tapkvm_proto::StreamReport {
+        tapkvm_proto::StreamReport {
+            width: self.size.0 as u32,
+            height: self.size.1 as u32,
+            decode_ms: self.decode_ms,
+            sound_buffer_ms: self.sound_buffer_ms,
+            ..r
+        }
+    }
 }
 
 pub struct Live {
@@ -459,6 +488,7 @@ fn start_with(
     let broken = Arc::new(AtomicBool::new(false));
     // What this phone can decode: for the box after `auth_ok`, and when it changes.
     let (info_tx, mut info) = tokio::sync::watch::channel(decoding.info(false));
+    let about = decoding.clone();
     let player = Player::new(sink, decoding, frame.clone(), stats.clone(), broken.clone(), info_tx);
     std::thread::spawn(move || player.run(vrx));
     let sound = sound.play(stats.clone());
@@ -517,6 +547,7 @@ fn start_with(
                         .map_err(|e| e.to_string())?;
                     let (mut sink, mut stream) = ws.split();
                     let mut session = Session::new(token.clone());
+                    let (mut described, mut meter) = (None, tapkvm_proto::report::Meter::default());
                     vtx.start();
                     recording.connected();
                     let back = async {
@@ -559,12 +590,36 @@ fn start_with(
                                         if broken.swap(false, Ordering::Relaxed) {
                                             session.lost();
                                         }
-                                        let packet = session.binary(&mut st.lock().unwrap(), &b);
+                                        // The details of this device, if the person allows it (D259).
+                                        let share = about.share.load(Ordering::Relaxed);
+                                        let now = || {
+                                            let playing = st.lock().unwrap().decoder.clone();
+                                            (!playing.is_empty()).then(|| about.about(&playing))
+                                        };
+                                        if session.authed()
+                                            && let Some(c) = Control::client_info(&mut described, share, now)
+                                        {
+                                            send_text(&mut sink, c.to_json(), last_rx + silent, silent).await?;
+                                        }
+                                        let (packet, report) = {
+                                            let mut s = st.lock().unwrap();
+                                            let before = s.frames_in;
+                                            let packet = session.binary(&mut s, &b);
+                                            if s.frames_in > before {
+                                                meter.packet(Instant::now());
+                                            }
+                                            (packet, meter.report(Instant::now(), share && session.authed(), s.counters()).map(|r| s.complete(r)))
+                                        };
+                                        // The last ten seconds, with the same consent (D262).
+                                        if let Some(r) = report {
+                                            send_text(&mut sink, Control::StreamReport(r).to_json(), last_rx + silent, silent).await?;
+                                        }
                                         if let Some(pk) = packet {
                                             if pk.reset {
                                                 vtx.start();
                                             }
                                             if vtx.try_send(pk).is_err() {
+                                                st.lock().unwrap().dropped += 1;
                                                 session.lost();
                                             }
                                         }

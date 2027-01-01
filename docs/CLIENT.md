@@ -181,6 +181,7 @@ File → Preferences has the settings of the app on this computer:
 - the name of this device as the box shows it. The default is the name of the computer and a short mark, for example `office-pc (7f3a)`. Each installation makes its own mark one time. The box takes two devices of one user with the same name as one device, and revokes them together. Devices that are signed in keep the name that the box knows
 - video decoding: *Automatic*, *Hardware* or *Software* (see [Video decoding](#video-decoding))
 - the snapshots folder (when you set it, recordings go there too)
+- *Share device details with the box* (*Diagnostics*, off by default, D259). The admin of the box can then see the app, the system and the decoder of this computer, and how well the stream plays (D262)
 - updates (see [Updates](#updates)).
 
 The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use *Open the admin page* in the ⋯ menu of the box.

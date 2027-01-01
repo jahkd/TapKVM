@@ -4049,3 +4049,56 @@ The question was if a setting can ask the source to send no HDCP. There is nothi
 | Devices that do not tell | hide the line; **say so** | *The capture device does not tell* | An empty place looks like "not protected" |
 
 TapKVM does not remove a protection.
+
+## D259 — The device of a viewer, with consent (2027-01-01)
+
+An admin could not see why a tablet decoded in software. The reason was only on the tablet itself.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Who decides | the admin; **the person at the device** | *Share device details with the box* is off until the person turns it on | It is information about the device of a person |
+| What goes out | all that the app knows; **four texts** | The app and its version, the system with model and chip, the decoder in use with the reason, and the limits of the video hardware | It answers the question. Names, addresses and files do not help |
+| Who can look | each account that sees the viewers; **the same accounts, after a confirmation** | `users.view` and elevation. The list of viewers only says that there are details | A page that stays open shows no personal data |
+| The record | none; **one audit entry for each look** | `viewer.details` has the admin, the account and the name of the device, and no part of the details | Evidence for SOC 2, without a second copy of the data |
+| How long | a table in the database; **only in memory** | The box forgets the details when the viewer disconnects, or when the person turns the switch off | Nothing to delete later, and nothing in a backup |
+
+## D260 — The database has a format number, and steps lead from each older one (2027-01-01)
+
+Before, a start made the tables and columns that were missing, without a record of it. Nothing told which version wrote a file, and a change that failed in the middle had no clear end.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Who knows where to start | the server guesses from the tables; **the file itself** | `PRAGMA user_version`. All releases up to 1.7.0 have 0 | The number travels with each copy and each backup |
+| The change | one statement after the other; **all steps in one transaction, in RAM** | `db/migrate.rs`, `STEPS`. TapKVM also checks that no row lost the row that it references | A step that fails changes nothing. The file on the disk changes only with the first save |
+| A failure | start with an empty database; **do not start** | The updater goes back to the version and the database from before | An empty box has no accounts |
+| The old database | only the two saves; **one more copy** | `tapkvm.db.before-update`, only for TapKVM, removed after 30 days | After two saves, the old data was gone. The copy has the accounts of that time, so it does not stay |
+| A database of a later version | refuse it; **use it and keep its number** | A step back works without a copy | Each new format must work with the version before. A test proves it |
+| The proof | tests with two old versions; **each release that has a different start** | A database of each of 1.0.0, 1.0.10, 1.4.0, 1.5.0, 1.5.1, 1.6.1 and 1.7.0 gets the same tables as a new one | A release without its database in the tests fails the gate |
+
+A released step never changes. A test has the checksum of the tables for each number, so a change without a new step fails.
+
+## D261 — A SOC 2 page, and a test for lost styles (2027-01-01)
+
+The checks named their SOC 2 criteria only in small text in a long list. The evidence was on three pages.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where | a card on the dashboard; **the first page of *Security checks*** | *SOC 2*: the share of checks that are OK, what needs attention, each criterion, the audit trail and the downloads | The person who does the review finds all in one place |
+| A check with two criteria | count it for the first; **count it for both** | The sum of the criteria is higher than the number of checks | Each criterion is complete |
+| Who sees what | one permission for the page; **the permission of each part** | The audit trail needs `audit.view`. The access review also needs `users.view` and a confirmation | The page opens no new way to the data |
+
+On *Logs & audit*, the two tabs had no space between them: the style was for links, and the page has buttons. Two tests now compare the style sheet with all templates. Each rule about a tag must fit an element, and each button must have a style. They found the same mistake in *Lynis*, in *Files* and in the QR codes.
+
+## D262 — A stream report each ten seconds, checked on the box (2027-01-01)
+
+The details of D259 say what decodes. They do not say if the stream plays well.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The consent | a second switch; **the switch of D259** | *Share device details with the box*. The text next to it names the report | One question for one purpose |
+| What goes out | the log of the app; **numbers only** | `stream_report`: the speed, the pictures that came, showed and were left out, the decoding time, the longest wait and the sound gaps. No picture and no text | Numbers are easy to check, and they say nothing about the content |
+| Where it goes | a service on the internet; **the box only** | Nothing goes to the project or to another server | The box belongs to the owner |
+| False numbers | trust the app; **check each report** | The box refuses values that cannot be. It compares the data with what it sent to this viewer. It says how many reports it refused | A viewer can send anything |
+| Too many messages | no limit; **one report each 8 seconds, 60 in memory, and 10 changes of the details at once** | More does not count. A message has 64 KB at most, as before | A viewer must not fill the memory |
+| What the box does with it | change the quality level; **only show it** | The last minute in words with advice, and the last two minutes in a table | False numbers then harm nobody |
+| The way | each connection; **only encrypted ones** | The private network with TLS, and remote access: there, the TLS of the app is inside the tunnel. On the unencrypted link (D62) the apps send nothing, and the box ignores it | It is about the device of a person |

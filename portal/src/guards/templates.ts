@@ -27,10 +27,11 @@ const SHARED: Record<string, Record<string, string>> = {
 function attrsOf(node: ElementNode): Record<string, string> {
   const out: Record<string, string> = {}
   for (const p of node.props as (AttributeNode | DirectiveNode)[]) {
-    if (p.type === 6) out[p.name] = p.value?.content ?? ''
+    if (p.type === 6) out[p.name] = [out[p.name], p.value?.content ?? ''].filter(Boolean).join(' ')
     else if (p.name === 'bind') {
       const expr = p.exp?.loc.source ?? ''
-      if (p.arg) out[p.arg.loc.source] = `{${expr}}`
+      // `class` and `:class` of one element add up.
+      if (p.arg) out[p.arg.loc.source] = [p.arg.loc.source === 'class' ? out.class : '', `{${expr}}`].filter(Boolean).join(' ')
       else {
         out['v-bind'] = expr
         for (const [name, shared] of Object.entries(SHARED)) if (new RegExp(`\\b${name}\\b`).test(expr)) Object.assign(out, shared)

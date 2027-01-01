@@ -19,9 +19,9 @@ import hashlib, os, re, sqlite3, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../../../..'))
 RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10', '1.4.0': 'v1.4.0', '1.5.0': 'v1.5.0',
-            '1.5.1': 'v1.5.1'}
+            '1.5.1': 'v1.5.1', '1.6.1': 'server-v1.6.1', '1.7.0': 'server-v1.7.0'}
 # The last release: its config.toml too, for the tests of a step back to it.
-LAST = '1.5.1'
+LAST = '1.7.0'
 # hash_password("fixture-pass-1") (argon2id, the server's parameters)
 PW = '$argon2id$v=19$m=8192,t=2,p=1$K7EGr8G7kUnBmDYSukSh9Q$nUfJ4tXZ9GYgWOzshQ/xgb7mDv4VJrNmOS3Uu07iesk'
 TOTP = 'JBSWY3DPEHPK3PXP'
@@ -31,6 +31,14 @@ def source(rev, path='crates/tapkvm-server/src/db/mod.rs'):
     return subprocess.run(['git', '-C', ROOT, 'show', f'{rev}:{path}'],
                           capture_output=True, text=True, check=True).stdout
 
+def steps_of(rev):
+    """The SQL and the format number of a release: db/migrate.rs, or db/mod.rs up to 1.7.0 (format 0)."""
+    try:
+        src = source(rev, 'crates/tapkvm-server/src/db/migrate.rs').split('#[cfg(test)]')[0]
+        return src, len(re.findall(r'^    Step \{', src, re.M))
+    except subprocess.CalledProcessError:
+        return source(rev), 0
+
 def insert(c, table, row):
     cols = {r[1] for r in c.execute(f'PRAGMA table_info({table})')}
     row = {k: v for k, v in row.items() if k in cols}
@@ -38,8 +46,8 @@ def insert(c, table, row):
     return c.execute('SELECT last_insert_rowid()').fetchone()[0]
 
 def build(version, rev):
-    src = source(rev)
-    schema = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', src, re.S).group(1)
+    src, number = steps_of(rev)
+    schema = '\n'.join(re.findall(r'r#"(.*?)"#', src, re.S)) if number else re.search(r'const SCHEMA: &str = r#"(.*?)"#;', src, re.S).group(1)
     alters = re.findall(r'"(ALTER TABLE [^"]+)"', src)
     d = os.path.join(HERE, version)
     os.makedirs(d, exist_ok=True)
@@ -53,6 +61,7 @@ def build(version, rev):
             c.execute(a)
         except sqlite3.OperationalError:
             pass  # column already in the schema
+    c.execute(f'PRAGMA user_version = {number}')
     admin = insert(c, 'users', dict(username='admin', pw_hash=PW, role='admin', disabled=0, note='', created=T0))
     ops = insert(c, 'users', dict(username='ops', pw_hash=PW, role='admin', disabled=0, note='', created=T0,
                                   totp_secret=TOTP, totp_enabled=1, totp_last_step=0))

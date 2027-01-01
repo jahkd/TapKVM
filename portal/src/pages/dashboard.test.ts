@@ -1,6 +1,9 @@
-import { type VueWrapper, flushPromises } from '@vue/test-utils'
+import { type VueWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import ViewerDialog from '@/components/ViewerDialog.vue'
+import { closeDialogs, openDialogs } from '@/lib/ask'
 import { copyProtection } from '@/lib/protection'
+import { session } from '@/lib/session'
 import { poll, status } from '@/lib/status'
 import { fakeBox, openPage } from '@/test/box'
 import Dashboard from './dashboard.vue'
@@ -66,6 +69,26 @@ describe('dashboard', () => {
     await flushPromises()
     expect(w.get('#rec-toggle').text()).toBe(on)
     expect(on).toMatch(/stop/i)
+  })
+  it('shows the device of a viewer only after a request for it', async () => {
+    box = fakeBox({ ...answers(), 'GET /api/viewers': [{ id: 7, user: 'ann', device_name: 'Tablet', details: true }, { id: 8, user: 'bob', device_name: 'Old', details: false }], 'GET /api/session': { elevated_minutes: 20 }, 'POST /api/viewers/7/details': { user: 'ann', device_name: 'Tablet', app: 'TapKVM for Android 1.7.1', system: 'Android 14', playing: 'OpenH264 (software). The hardware failed: no picture', hardware: 'Hardware selected', stream: { refused: 0, findings: [{ level: 'warn', text: 'The device is too slow' }], snapshots: [{ at: 1_700_000_000_000, seconds: 10, kbps: 4100, sent_kbps: 4200, received: 300, shown: 250, dropped: 50, decode_ms: 31, hardware: false, longest_gap_ms: 90, sound_gaps: 2 }] } } }, ALL)
+    w = await openPage(Dashboard)
+    expect(w.findAll('.viewer-details')).toHaveLength(1) // an older app told nothing
+    expect(box.sent.map((s) => s.what)).not.toContain('POST /api/viewers/7/details')
+    session.elevatedUntil = Date.now() + 600_000
+    await w.get('.viewer-details').trigger('click')
+    await flushPromises()
+    const { first, again } = openDialogs.value[0]!.props as any
+    closeDialogs()
+    const dialog = mount(ViewerDialog, { props: { first, again } })
+    const text = dialog.text()
+    expect(dialog.get('#vd-table tbody').text()).toContain('25 of 30')
+    for (const part of ['too slow', '4.1 Mbps', '4.2 Mbps', '31.0 ms, software']) expect(text).toContain(part)
+    await dialog.get('#vd-refresh').trigger('click')
+    await flushPromises()
+    expect(box.sent.filter((s) => s.what === 'POST /api/viewers/7/details')).toHaveLength(2) // each look is a request, so each is in the audit trail
+    dialog.unmount()
+    for (const part of ['Tablet', 'TapKVM for Android 1.7.1', 'Android 14', 'no picture', 'Hardware selected']) expect(text).toContain(part)
   })
   it('disconnects a viewer', async () => {
     w = await openPage(Dashboard)

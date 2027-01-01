@@ -447,6 +447,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/stream", get(ws_upgrade))
         .route("/api/viewers", get(viewers))
         .route("/api/viewers/{id}/kick", post(kick_viewer))
+        .route("/api/viewers/{id}/details", post(viewer_details))
         .route("/api/users", get(list_users).post(create_user))
         .route("/api/perms", get(perms_catalogue))
         .route("/api/groups", post(group_create))

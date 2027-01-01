@@ -87,6 +87,14 @@ async fn unencrypted_lan_video() {
     let mut ws = authed(plain, &tok).await;
     assert!(rejected(plain, &tok).await, "single use");
 
+    // Nothing about the device of a person over the unencrypted link (D262).
+    let me = Control::ClientInfo { app: "a".into(), system: "b".into(), playing: "c".into(), hardware: "d".into() };
+    send(&mut ws, me).await;
+    send(&mut ws, Control::StreamReport(Default::default())).await;
+    send(&mut ws, Control::Ping { t: 5 }).await;
+    while !matches!(crate::tests::stream::next_ctl(&mut ws).await, Control::Pong { t: 5 }) {}
+    assert!(app.hub.viewers_json().iter().all(|v| v["details"] == false));
+
     // View-only: taking remote control is refused on a plain connection.
     send(&mut ws, Control::KvmTake).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;

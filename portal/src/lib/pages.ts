@@ -29,6 +29,7 @@ export const pages: Page[] = [
     name: 'compliance',
     title: 'Security checks',
     subs: [
+      { name: 'soc2', title: 'SOC 2', about: 'The state of the security checks by SOC 2 criterion, with the evidence to download.' },
       { name: 'checks', title: 'Checks', about: 'What is set up safely on this device, and one-click fixes for what isn\'t.' },
       { name: 'lynis', title: 'Lynis', about: 'The Lynis security scanner: version, scans, reports and accepted risks.' },
       { name: 'fail2ban', title: 'Fail2ban', about: 'fail2ban: addresses banned after repeated failed SSH logins, and the limits.' },

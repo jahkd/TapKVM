@@ -2,12 +2,12 @@
 //! fixtures/make.py from each release's schema), and damaged database files
 //! (test plan group 2, D137).
 
-use crate::db::Db;
+use crate::db::{Db, migrate};
 use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
 /// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
-const LAST_RELEASE: &str = "1.5.1";
+const LAST_RELEASE: &str = "1.7.0";
 /// A setting that only a later version has.
 const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";
@@ -32,7 +32,7 @@ fn copy_fixture(version: &str) -> PathBuf {
 /// still verifies and grows; and it survives a flush and reload.
 #[test]
 fn databases_of_older_releases_open_and_migrate() {
-    for v in ["1.0.0", "1.0.10", "1.4.0", "1.5.0", LAST_RELEASE] {
+    for v in &fixture_versions() {
         let path = copy_fixture(v);
         let db = Db::open(&path).unwrap_or_else(|e| panic!("{v}: {e:#}"));
         let users = db.list_users().unwrap();
@@ -60,6 +60,157 @@ fn databases_of_older_releases_open_and_migrate() {
         assert_eq!(again.totp(ops.id).unwrap().0.as_deref(), Some(FIXTURE_TOTP));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
+}
+
+/// The releases with a database in fixtures/.
+fn fixture_versions() -> Vec<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures");
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.path().join("tapkvm.db").exists())
+        .map(|e| e.file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    assert!(v.len() >= 7 && v.iter().any(|x| x == LAST_RELEASE), "{v:?}");
+    v
+}
+
+/// The tables as SQLite knows them: columns, keys and indexes, in an order that does not depend on the age.
+fn shape(c: &rusqlite::Connection) -> String {
+    let mut out = vec![];
+    for t in names(c, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name") {
+        let part = |sql: String| {
+            let mut v = names(c, &sql);
+            v.sort();
+            v.join("; ")
+        };
+        out.push(format!(
+            "{t}: {} | {} | {}",
+            part(format!("SELECT name||' '||type||' '||\"notnull\"||' '||coalesce(dflt_value,'-')||' '||pk FROM pragma_table_info('{t}')")),
+            part(format!("SELECT \"from\"||'>'||\"table\"||'.'||coalesce(\"to\",'')||' '||on_delete FROM pragma_foreign_key_list('{t}')")),
+            part(format!(
+                "SELECT l.\"unique\"||' '||l.origin||' '||(SELECT group_concat(name) FROM pragma_index_info(l.name)) FROM pragma_index_list('{t}') l"
+            )),
+        ));
+    }
+    out.join("\n")
+}
+
+/// A step that is released never changes: another database would have the same number with other
+/// tables. A change of the tables is a new step at the end of `STEPS`, with a new line here.
+#[test]
+fn each_format_of_the_database_has_its_own_number() {
+    const SHAPES: [&str; 1] = ["30866005f90a4eef5b21a874bddc79d1e92bee0f71c79ecbbf775135a8641611"];
+    let d = crate::testtmp::dir("db-format");
+    let _ = std::fs::remove_dir_all(&d);
+    let path = d.join("tapkvm.db");
+    Db::open(&path).unwrap().flush().unwrap();
+    let c = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(migrate::format_of(&c).unwrap(), migrate::LATEST);
+    assert_eq!(SHAPES.len() as i64, migrate::LATEST, "one line for each step");
+    assert_eq!(crate::db::sha256_hex(shape(&c).as_bytes()), SHAPES[SHAPES.len() - 1], "the tables changed without a new step");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Each older database ends with the tables of a new one, keeps a copy of what it was, and is
+/// changed one time only.
+#[test]
+fn an_older_database_gets_the_tables_of_a_new_one() {
+    let new = Db::open_in_memory().unwrap();
+    let want = shape(&new.c());
+    for v in &fixture_versions() {
+        let path = copy_fixture(v);
+        let before = std::fs::read(&path).unwrap();
+        let from = migrate::format_of(&rusqlite::Connection::open(&path).unwrap()).unwrap();
+        let changes = |db: &Db| db.audit_list(0, None, "").unwrap().into_iter().filter(|r| r.action == "db.migrated").count();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(shape(&db.c()), want, "{v}");
+        assert_eq!(changes(&db), (from < migrate::LATEST) as usize, "{v}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{v}: the file changes with the first save, not before");
+        let copy = migrate::copy_of(&path);
+        assert_eq!(std::fs::read(&copy).unwrap(), before, "{v}: the copy");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077, 0, "{v}: only for TapKVM");
+        }
+        db.flush().unwrap();
+        drop(db);
+        let again = Db::open(&path).unwrap();
+        assert_eq!(migrate::format_of(&again.c()).unwrap(), migrate::LATEST, "{v}: the number is saved");
+        assert_eq!(changes(&again), (from < migrate::LATEST) as usize, "{v}: not again");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}
+
+/// A step that fails changes nothing: no table, no number, no file. The next version can try again.
+#[test]
+fn a_step_that_fails_leaves_the_database_as_it_was() {
+    use migrate::{Step, run};
+    const GOOD: Step =
+        Step { what: "a note", columns: &[("users", "later", "ALTER TABLE users ADD COLUMN later TEXT")], sql: "CREATE TABLE later(x)" };
+    const BAD: Step = Step { what: "a mistake", columns: &[], sql: "DELETE FROM users; INSERT INTO not_there VALUES (1)" };
+    // A device of a user that is gone: the tables no longer fit together.
+    const LOOSE: Step = Step { what: "a loose end", columns: &[], sql: "DELETE FROM users" };
+    let path = copy_fixture(LAST_RELEASE);
+    for (steps, says) in [(&[GOOD, BAD][..], "a mistake"), (&[GOOD, LOOSE][..], "reference")] {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let was = shape(&c);
+        let e = format!("{:#}", run(&c, steps).unwrap_err());
+        assert!(e.contains(says), "{e}");
+        assert_eq!((shape(&c), migrate::format_of(&c).unwrap()), (was, 0));
+        assert_eq!(names(&c, "SELECT username FROM users ORDER BY 1"), ["admin", "ops"]);
+        assert_eq!(run(&c, &[GOOD]).unwrap(), (0, 1), "with a good step it works");
+        assert_eq!(run(&c, &[GOOD]).unwrap(), (1, 1), "and only one time");
+        c.execute_batch("DROP TABLE later; ALTER TABLE users DROP COLUMN later; PRAGMA user_version = 0").unwrap();
+    }
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A database of a later version opens, and keeps its number: a step back must not run the
+/// steps of the later version a second time after the next update.
+#[test]
+fn a_database_of_a_later_version_keeps_its_number() {
+    let path = copy_fixture(LAST_RELEASE);
+    let later = migrate::LATEST + 3;
+    Db::open(&path).unwrap().flush().unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute_batch(&format!("PRAGMA user_version = {later}; CREATE TABLE later(x)")).unwrap();
+    crate::db::forget_generations(&path);
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.list_users().unwrap().len(), 2);
+    db.audit("admin", "", "login", "web", "ok").unwrap();
+    db.flush().unwrap();
+    drop(db);
+    assert_eq!(migrate::format_of(&rusqlite::Connection::open(&path).unwrap()).unwrap(), later);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The copy has the passwords (hashes) of that time: it does not stay for ever.
+#[test]
+fn the_copy_of_the_old_database_goes_after_a_month() {
+    let path = copy_fixture(LAST_RELEASE);
+    Db::open(&path).unwrap().flush().unwrap();
+    let copy = migrate::copy_of(&path);
+    Db::open(&path).unwrap();
+    assert!(copy.exists(), "a day later it is there");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 86_400);
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(old).unwrap();
+    Db::open(&path).unwrap();
+    assert!(!copy.exists());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The tests above must know the last release. Its files: `fixtures/make.py <version>`.
+#[test]
+fn the_fixtures_have_the_last_release() {
+    let log = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG-server.md")).unwrap();
+    let last = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("## [")?.split(']').next())
+        .find(|v| *v != "Unreleased" && *v != env!("CARGO_PKG_VERSION"))
+        .unwrap();
+    assert_eq!(LAST_RELEASE, last, "run fixtures/make.py {last}, then change LAST_RELEASE");
 }
 
 fn corrupt_files(dir: &Path) -> usize {
@@ -485,8 +636,7 @@ fn names(c: &rusqlite::Connection, sql: &str) -> Vec<String> {
 }
 
 /// A step back without a database copy, and a kill in the middle of one: the last release opens
-/// the database that this version wrote. TapKVM has no schema number: a version makes the tables
-/// and columns that are missing and leaves the rest. So each table and column of the last release
+/// the database that this version wrote. A version leaves a later format as it is. So each table and column of the last release
 /// must still be there with the same meaning, and a new column must not be necessary for it.
 #[test]
 fn the_last_release_can_use_the_database_of_this_version() {

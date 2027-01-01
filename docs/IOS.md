@@ -22,6 +22,7 @@ Apple lets a device start only an app with a signature from a developer account.
 
 **Different from Android:**
 
+- **Share device details (D259):** *Settings*, *Diagnostics*. It is off until you turn it on. The admin of the box can then see the app, the system and the decoder of this device, and how well the stream plays (D262).
 - iOS lets no app start by itself after a boot. To keep an iPad on TapKVM, use *Guided Access* in the iOS settings (*Accessibility*).
 - iOS updates the app. The app does not look for updates.
 - iOS has one switch for the local network. When it is off, the list shows a card with a button to the iOS settings.

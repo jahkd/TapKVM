@@ -75,6 +75,36 @@ describe('the picture', () => {
     expect(w.get('#pv-snap').attributes('disabled')).toBeUndefined()
     expect(w.get('#pv-badges').text()).toContain('2 viewers')
   })
+  it('tells the box about this browser only after a consent (D259)', async () => {
+    const s = await playing()
+    const told = () => s.sent.filter((m) => m.type === 'client_info')
+    expect(told()).toEqual([])
+    await w.get('#pv-share').setValue(true)
+    expect(told()).toHaveLength(1)
+    expect(told()[0].system).toContain(navigator.userAgent)
+    expect(told()[0].playing).toBe('WebCodecs: the page asked for the video hardware')
+    await w.get('#pv-share').setValue(false)
+    expect(told()[1]).toEqual({ type: 'client_info' }) // the box forgets it
+    expect(localStorage.getItem('tapkvm-share-details')).toBe('')
+  })
+  it('sends a report each ten seconds, only if the person allows it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+    try {
+      const s = await playing()
+      const reports = () => s.sent.filter((m) => m.type === 'stream_report')
+      const play = (seconds: number) => { for (let i = 0; i < seconds * 2; i++) { s.onmessage?.({ data: packet(1) }); vi.advanceTimersByTime(500) } }
+      play(15)
+      expect(reports()).toEqual([])
+      await w.get('#pv-share').setValue(true)
+      play(11)
+      expect(reports()).toHaveLength(1)
+      expect(reports()[0]).toMatchObject({ seconds: 10, received: 20, shown: 20, dropped: 0, errors: 0, width: 1920, height: 1080, longest_gap_ms: 500 })
+      expect(reports()[0].kbps).toBe(0) // 20 bytes twice a second
+      await w.get('#pv-share').setValue(false)
+      play(21)
+      expect(reports()).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
   it('ignores a packet that is not from TapKVM', async () => {
     const s = await playing()
     s.onmessage?.({ data: new ArrayBuffer(4) })

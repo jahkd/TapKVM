@@ -89,8 +89,8 @@ fn swift_starts_the_engine_and_its_calls_answer() {
     std::fs::create_dir_all(&d).unwrap();
     assert_eq!(ask("boxes", serde_json::json!({})), None, "nothing before the start");
     let (folder, model) = (CString::new(d.to_str().unwrap()).unwrap(), c"iPad mini");
-    unsafe { tapkvm_start(folder.as_ptr(), model.as_ptr(), APP) };
-    unsafe { tapkvm_start(folder.as_ptr(), model.as_ptr(), APP) }; // a second time changes nothing
+    unsafe { tapkvm_start(folder.as_ptr(), model.as_ptr(), c"iPadOS 18.0, iPad14,1".as_ptr(), APP) };
+    unsafe { tapkvm_start(folder.as_ptr(), model.as_ptr(), c"iPadOS 18.0, iPad14,1".as_ptr(), APP) }; // a second time changes nothing
     assert!(ask("deviceName", serde_json::json!({})).unwrap().starts_with("iPad mini"));
     assert_eq!(ask("no such call", serde_json::json!({})), None);
     let r = ask("trust", serde_json::json!({ "address": "192.0.2.5", "name": "Küche", "fingerprint": "ab".repeat(32) }));

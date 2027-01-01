@@ -104,6 +104,21 @@ pub(crate) async fn viewers(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(json!(app.hub.viewers_json())))
 }
 
+/// The device of a viewer (D259). It is information about a person's device: the caller confirms
+/// first, and the audit trail says who looked at whose. The entry has no part of the details.
+pub(crate) async fn viewer_details(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersView)?;
+    let v = app.hub.viewers_json().into_iter().find(|v| v["id"] == id).ok_or_else(ApiErr::not_found)?;
+    let about = app.hub.about(id).ok_or_else(ApiErr::not_found)?;
+    let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    audit(&app, &a.username, &ip_of(&addr), "viewer.details", &format!("#{id} of {} ({})", text("user"), text("device_name")), "ok");
+    let mut j = serde_json::to_value(about)?;
+    j["stream"] = app.hub.reports(id).into();
+    j["user"] = text("user").into();
+    j["device_name"] = text("device_name").into();
+    Ok(Json(j))
+}
+
 pub(crate) async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
     // Whose viewer it is: never one of an account with more permissions (D60, D175).

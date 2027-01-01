@@ -63,6 +63,9 @@ interface EngineApi {
     /** *Video decoding*: the name of a [Decoding]. Also for the stream that is open. */
     fun videoDecoding(choice: String)
 
+    /** The box can show the details of this device (D259). Also for the stream that is open. */
+    fun shareDetails(on: Boolean)
+
     /**
      * The screen in the first seconds of a stream, in 32 × 18 pixels (D244): are the colours right?
      * "" for yes, "memory" if the engine takes the pictures another way now, "software" if that is wrong too.
@@ -176,7 +179,7 @@ object Engine : EngineApi {
     }
 
     /** Once at start: where the saved boxes live, what seals their tokens, and the model of this phone. */
-    external fun start(dir: String, sealer: Sealer, model: String)
+    external fun start(dir: String, sealer: Sealer, model: String, device: String)
 
     /** The surface the picture goes to, or null when it is gone. */
     external fun surface(surface: Surface?)
@@ -206,6 +209,8 @@ object Engine : EngineApi {
     external override fun videoHardware(limits: String)
     external override fun look(screen: IntArray): String
     external override fun videoDecoding(choice: String)
+
+    external override fun shareDetails(on: Boolean)
     external override fun sound(on: Boolean, volume: Int)
     external override fun automaticUsesHardware(): Boolean
     external override fun open(address: String): String

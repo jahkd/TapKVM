@@ -324,6 +324,9 @@ scripts/build-android.sh --ui-tests   # the Compose screen tests on a running em
 The script runs cargo-ndk for the engine, then Gradle offline for the app,
 then apksigner.
 
+  The switch *Share device details with the box* is off by default. If you turn it on, an admin of the box can see the
+  version of the app, the system, the model and the chip. They also see what decodes the video, and why (D259).
+  Each ten seconds, the app also sends numbers about the stream, and no picture (D262).
 - **Setup:** `--setup` installs into `~/.cache/tapkvm/android/sdk` and shows
   Google's SDK licences for you to accept. It also downloads Gradle's files
   into `$TAPKVM_CACHE/gradle`. If you already have an SDK, the script uses it

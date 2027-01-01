@@ -106,7 +106,7 @@ you look at it again.
 | **System** | Sub-pages: *Terminal & packages*, *Linux users & SSH*, *Storage & backup* (USB drives, network shares, backups, recordings), *Maintenance* (certificate, monitoring, updates, diagnostics, restart/reboot), *Restarts*, *Health*, *Hardware*, *Jobs*, *Automations* |
 | **Files** | The files of the box (admins, elevated): browse, view, upload, download |
 | **Logs & audit** | What happened (events) and who did what (audit trail) |
-| **Security checks** | Sub-pages: *Checks* (the security settings of the device, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
+| **Security checks** | Sub-pages: *SOC 2* (the state of each criterion, and the evidence to download), *Checks* (the security settings of the device, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
 | **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio* and *Remote control*. Also *Network* (Wi-Fi, firewall, remote access, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant) and *Device* (time, what stays in memory). Each account with the admin page has *Security* with its own authenticator and signed-in sessions. The other cards need the permission to see settings. |
 
 **The bell** (top right) shows tasks and alerts.
@@ -184,7 +184,7 @@ the sidebar when you open one:
 |---|---|
 | **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console). Also *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes). Each account with the admin page has *Security* with its own authenticator and signed-in sessions. The other cards need the permission to see settings. |
 | **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (USB drives, network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) · *Restarts* · *Health* · *Hardware* · *Jobs* · *Automations* |
-| **Security checks** | *Checks* · *Lynis* · *Fail2ban* |
+| **Security checks** | *SOC 2* · *Checks* · *Lynis* · *Fail2ban* |
 
 Where this guide says *Settings → Remote control* and the like, look on the
 sub-page that lists it above.
@@ -200,7 +200,7 @@ remembered in that browser.
 | **Audio** | *Audio streaming*, *Paused* (nobody watching), *No audio* (no audio wired, §8), or *Disabled* (HDMI sound is off in *Settings → Video & audio*) | |
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
 | **Storage & integrity** | When settings were last saved to the system disk, audit chain status | *Save to … now* (names the detected disk, for example *Save to SD card now*) |
-| **Connected viewers** | Who is watching, from where, with which app | *Disconnect* |
+| **Connected viewers** | Who is watching, from where, with which app, and if hardware or software decodes | *Details* (if the person shares them), *Disconnect* |
 | **Connected devices** | USB devices on the box, whether the HDMI source accepts the USB keyboard/mouse, and the HDMI mode. Also the devices on the network that the box talked to recently (hardware addresses only for people who manage the network) | |
 
 Settings, users and logs live in memory and are saved to the system disk regularly
@@ -618,6 +618,19 @@ It tries the larger one again later, but only if the uplink budget has room for 
 
 The picture stops for a moment when the light stream starts. *Dashboard → Connected viewers*
 shows who gets which stream, and why. Recordings always use the main stream.
+
+*Details* shows the device of a viewer: the app, the system and the model, what decodes the video, and why it is not the
+hardware. The button appears only if the person at the device allows it with *Share device details with the box*.
+- Android, iPhone and iPad: *Settings*, *Diagnostics*.
+- Desktop app: *File*, *Preferences*, *Diagnostics*.
+- Admin page: *share device details* in the live preview.
+
+The same window shows how the stream plays there. The app sends numbers each ten seconds, and the box checks them. *Check*
+names a fault with an advice, for example a device that is too slow or a network that stops. The table has the last two
+minutes. It works in your network and through remote access, always encrypted.
+
+TapKVM asks for your code or password first, and the audit trail records each look. The box forgets the details when the
+viewer disconnects.
 
 *Video encoder* selects the part of the box that makes the video:
 - *Automatic* is correct for most boxes. It uses the first encoder that works.
@@ -1102,7 +1115,21 @@ and the audit trail records them.
 
 ## 15a. Security checks
 
-The **Security checks** tab shows the items that an auditor would ask about:
+### SOC 2
+
+*Security checks → SOC 2* is the page for a review:
+
+- **Security checks:** how many checks are OK, as a percentage.
+- **Needs attention:** the checks to correct first, with a link to the place.
+- **Checks by criterion:** each SOC 2 criterion (for example CC6.1) with its checks. A check with two criteria counts for both.
+- **Evidence:** if the audit trail is intact, and the downloads. The access review is the list of all accounts with their permissions. It needs a confirmation.
+- **Latest audit entries.**
+
+You see only the parts that your permissions include. The page supports a SOC 2 audit. It is not a certification.
+
+### Checks
+
+The *Checks* page shows the items that an auditor would ask about:
 - authenticators, SSH, sudo, certificates, the audit trail, alerts, the clock
 - updates and backups (including whether the last scheduled backup worked)
 - the optional ways in: the web terminal, unencrypted links

@@ -92,7 +92,7 @@ class TapKvmActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty())
+        Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty(), deviceWords())
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
         // The first list of the decoders takes a moment. A stream that is faster starts in software.
@@ -132,7 +132,7 @@ class TapKvmActivity : ComponentActivity() {
         }
         failed = model::failed
         route = WifiRoute(this) { line -> runOnUiThread { model.network = line } }.also { it.start() }
-        model.phone = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
+        model.phone = deviceWords()
         // After a restart (Android ended the app) or from Recents, the old link or share
         // comes back with the activity: it was handled the first time.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -381,3 +381,7 @@ class SharedPrefs(private val p: android.content.SharedPreferences) : Prefs {
     override fun get(key: String, default: String): String = p.getString(key, default) ?: default
     override fun put(key: String, value: String) = p.edit().putString(key, value).apply()
 }
+
+/** The system, the model and the chip, for the diagnostics and for the details of this viewer on the box (D259). */
+private fun deviceWords(): String =
+    "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}"

@@ -148,6 +148,8 @@ final class AppModel {
     private(set) var theme: Theme
     private(set) var fit: Fit
     private(set) var decoding: Decoding
+    /// An admin of the box can see what this device is (D259). Only after the person allows it.
+    private(set) var shareDetails: Bool
     private(set) var statistics = false
     private(set) var fullScreen = false
     private(set) var dock = false
@@ -184,7 +186,9 @@ final class AppModel {
         theme = Theme(rawValue: prefs.get("theme")) ?? .auto
         fit = Fit(rawValue: prefs.get("fit")) ?? .stretch
         decoding = Decoding(rawValue: prefs.get("decoding")) ?? .automatic
+        shareDetails = prefs.get("share-details") == "yes"
         engine.ask("videoDecoding", ["choice": decoding.rawValue])
+        if shareDetails { engine.ask("shareDetails", ["on": true]) }
     }
 
     /// A call that waits on the network, away from the main thread.
@@ -896,6 +900,12 @@ final class AppModel {
     func chooseTheme(_ t: Theme) {
         theme = t
         prefs.put("theme", t.rawValue)
+    }
+
+    func chooseShareDetails(_ on: Bool) {
+        shareDetails = on
+        prefs.put("share-details", on ? "yes" : "")
+        engine.ask("shareDetails", ["on": on])
     }
 
     func chooseDecoding(_ d: Decoding) {

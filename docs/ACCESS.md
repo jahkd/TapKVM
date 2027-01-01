@@ -225,6 +225,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/users/{id}` | users.manage | for some changes |  | `update_user` |
 | POST | `/api/users/{id}/pairing` | devices.manage, users.manage | for some changes |  | `new_pairing` |
 | GET | `/api/viewers` | users.view |  |  | `viewers` |
+| POST | `/api/viewers/{id}/details` | users.view | yes |  | `viewer_details` |
 | POST | `/api/viewers/{id}/kick` | devices.manage |  |  | `kick_viewer` |
 | GET | `/api/wifi` | settings.view |  |  | `wifi_status` |
 | POST | `/api/wifi/connect` | network.manage | yes |  | `wifi_connect` |

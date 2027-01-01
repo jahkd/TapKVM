@@ -263,6 +263,8 @@ pub struct AppPrefs {
     pub show_status_bar: bool,
     #[serde(deserialize_with = "known_or_default")]
     pub video_decoding: VideoDecoding,
+    /// The box can show what this computer is (D259). Only after the person allows it.
+    pub share_details: bool,
 }
 
 impl Default for AppPrefs {
@@ -280,6 +282,7 @@ impl Default for AppPrefs {
             show_toolbar: true,
             show_status_bar: true,
             video_decoding: VideoDecoding::Automatic,
+            share_details: false,
         }
     }
 }
@@ -298,7 +301,7 @@ impl AppPrefs {
     pub fn take_changes(&mut self, from: &Self, to: &Self) {
         take_changes!(self, from, to: Self {
             theme, ui_scale, snapshot_dir, check_updates, update_from_github, update_repo, install_updates,
-            connect_on_start, confirm_close, show_toolbar, show_status_bar, video_decoding
+            connect_on_start, confirm_close, show_toolbar, show_status_bar, video_decoding, share_details
         });
     }
 }
@@ -1381,6 +1384,17 @@ token = "t"
     }
 
     /// A file from before 1.6.0, and a value of a later version: Automatic.
+    #[test]
+    fn the_box_gets_device_details_only_after_a_consent() {
+        let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();
+        assert!(!AppPrefs::default().share_details && !read("theme = \"dark\"").share_details);
+        assert!(read("share_details = true").share_details);
+        let (was, now) = (AppPrefs::default(), AppPrefs { share_details: true, ..Default::default() });
+        let mut other = AppPrefs { theme: Theme::Light, ..Default::default() };
+        other.take_changes(&was, &now);
+        assert!(other.share_details && other.theme == Theme::Light);
+    }
+
     #[test]
     fn video_decoding_is_read_from_every_settings_file() {
         let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();

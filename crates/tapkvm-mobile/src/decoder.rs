@@ -200,6 +200,8 @@ impl Caps {
 pub struct Decoding {
     automatic_uses_hardware: bool,
     now: Mutex<(Choice, Option<Caps>)>,
+    /// The person lets the box show the details of this device (D259).
+    pub share: AtomicBool,
     /// Are the colours on the screen those of the stream?
     pub check: Mutex<Check>,
 }
@@ -212,7 +214,7 @@ impl Default for Decoding {
 
 impl Decoding {
     pub fn with(automatic_uses_hardware: bool) -> Self {
-        Self { automatic_uses_hardware, now: Mutex::default(), check: Mutex::default() }
+        Self { automatic_uses_hardware, now: Mutex::default(), share: AtomicBool::new(false), check: Mutex::default() }
     }
 
     fn get(&self) -> std::sync::MutexGuard<'_, (Choice, Option<Caps>)> {
@@ -287,6 +289,20 @@ impl Decoding {
         let hardware = caps.is_some();
         let chip = if crate::app::get().system == "iOS" { "videotoolbox" } else { "mediacodec" };
         Control::DecoderInfo { decoder: if hardware { chip } else { "openh264" }.into(), hardware, width, height, fps }
+    }
+}
+
+impl Decoding {
+    /// What the box shows in the details of this viewer (D259). `playing`: [`Stats::decoder`].
+    pub fn about(&self, playing: &str) -> Control {
+        let app = crate::app::get();
+        let hardware = self.caps().map_or("no video hardware for H.264".into(), |c| c.words());
+        Control::ClientInfo {
+            app: format!("TapKVM for {} {}", app.system, app.version),
+            system: crate::app::device().into(),
+            playing: playing.into(),
+            hardware: format!("{} selected. This device: {hardware}", self.choice().name()),
+        }
     }
 }
 

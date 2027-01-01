@@ -227,6 +227,16 @@ class AppModel(
     var volume: Int by mutableStateOf(100)
         private set
 
+    /** An admin of the box can see what this device is (D259). Only after the person allows it. */
+    var shareDetails: Boolean by mutableStateOf(prefs.get(SHARE_DETAILS, "") == "yes")
+        private set
+
+    fun chooseShareDetails(on: Boolean) {
+        shareDetails = on
+        prefs.put(SHARE_DETAILS, if (on) "yes" else "")
+        engine.shareDetails(on)
+    }
+
     /** Ask Android for the speaker, and give it back (set by the activity). */
     var takeSpeaker: () -> Boolean = { true }
     var leaveSpeaker: () -> Unit = {}
@@ -234,6 +244,7 @@ class AppModel(
 
     init {
         engine.videoDecoding(decoding.name)
+        if (shareDetails) engine.shareDetails(true)
     }
 
     private fun fitKey(address: String) = "fit ${addressKey(address)}"

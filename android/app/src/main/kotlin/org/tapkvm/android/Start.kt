@@ -15,6 +15,7 @@ import android.util.Log
 /** The settings of the start (D232). */
 const val DEFAULT_BOX = "default-box"
 const val CAPTURE_MOUSE = "capture-mouse"
+const val SHARE_DETAILS = "share-details"
 const val START_AFTER_BOOT = "start-after-boot"
 const val KIOSK = "kiosk"
 

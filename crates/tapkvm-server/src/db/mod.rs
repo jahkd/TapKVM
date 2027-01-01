@@ -37,135 +37,13 @@ mod auth;
 mod logs;
 mod notices;
 pub use notices::Notice;
+pub(crate) mod migrate;
 mod persistence;
 pub(crate) use persistence::create_with;
 #[cfg(unix)]
 pub(crate) use persistence::{give_to, owner_for};
 mod settings;
 mod users;
-
-const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS users (
-    id        INTEGER PRIMARY KEY,
-    username  TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    pw_hash   TEXT NOT NULL,
-    role      TEXT NOT NULL CHECK (role IN ('admin','viewer')),
-    disabled  INTEGER NOT NULL DEFAULT 0,
-    note      TEXT NOT NULL DEFAULT '',
-    created   INTEGER NOT NULL
-);
--- Permission groups (D49). Built-in groups (id < 100) get their permissions
--- from perm.rs; `perms` is only used for custom groups.
-CREATE TABLE IF NOT EXISTS perm_groups (
-    id          INTEGER PRIMARY KEY,
-    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    description TEXT NOT NULL DEFAULT '',
-    perms       TEXT NOT NULL DEFAULT '',
-    created     INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS user_groups (
-    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    group_id INTEGER NOT NULL REFERENCES perm_groups(id) ON DELETE CASCADE,
-    PRIMARY KEY (user_id, group_id)
-);
--- Extra permissions granted to one user on top of their groups.
-CREATE TABLE IF NOT EXISTS user_perms (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    perm    TEXT NOT NULL,
-    PRIMARY KEY (user_id, perm)
-);
-CREATE TABLE IF NOT EXISTS devices (
-    id        INTEGER PRIMARY KEY,
-    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name      TEXT NOT NULL,
-    platform  TEXT NOT NULL,
-    created   INTEGER NOT NULL,
-    last_seen INTEGER NOT NULL,
-    last_ip   TEXT NOT NULL DEFAULT '',
-    revoked   INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    device_id  INTEGER REFERENCES devices(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL,
-    csrf       TEXT NOT NULL DEFAULT '',
-    created    INTEGER NOT NULL,
-    expires    INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
-CREATE TABLE IF NOT EXISTS events (
-    id      INTEGER PRIMARY KEY,
-    ts      INTEGER NOT NULL,
-    level   TEXT NOT NULL,
-    source  TEXT NOT NULL,
-    message TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
-CREATE TABLE IF NOT EXISTS audit (
-    id        INTEGER PRIMARY KEY,
-    ts        INTEGER NOT NULL,
-    actor     TEXT NOT NULL,
-    ip        TEXT NOT NULL,
-    action    TEXT NOT NULL,
-    target    TEXT NOT NULL,
-    result    TEXT NOT NULL,
-    prev_hash TEXT NOT NULL,
-    hash      TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
-CREATE TABLE IF NOT EXISTS notices (
-    id       INTEGER PRIMARY KEY,
-    kind     TEXT NOT NULL,
-    actor    TEXT NOT NULL,
-    perm     TEXT NOT NULL,
-    key      TEXT NOT NULL,
-    title    TEXT NOT NULL,
-    link     TEXT NOT NULL,
-    state    TEXT NOT NULL,
-    step     TEXT NOT NULL DEFAULT '',
-    progress INTEGER,
-    result   TEXT NOT NULL DEFAULT '',
-    count    INTEGER NOT NULL DEFAULT 1,
-    created  INTEGER NOT NULL,
-    updated  INTEGER NOT NULL,
-    finished INTEGER
-);
-CREATE INDEX IF NOT EXISTS notices_updated ON notices(updated);
-CREATE TABLE IF NOT EXISTS notice_marks (
-    notice_id INTEGER NOT NULL,
-    user_id   INTEGER NOT NULL,
-    read      INTEGER NOT NULL DEFAULT 0,
-    dismissed INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (notice_id, user_id)
-);
-CREATE TABLE IF NOT EXISTS settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS ha_logins (
-    id        INTEGER PRIMARY KEY,
-    label     TEXT NOT NULL,
-    username  TEXT NOT NULL UNIQUE,
-    ha1       TEXT NOT NULL,
-    created   INTEGER NOT NULL,
-    last_used INTEGER NOT NULL DEFAULT 0,
-    last_ip   TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS recovery_codes (
-    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    code_hash TEXT NOT NULL,
-    used      INTEGER,
-    PRIMARY KEY (user_id, code_hash)
-);
-"#;
-
-/// Columns added after the first schema version (idempotent migrations).
-const MIGRATIONS: &[(&str, &str, &str)] = &[
-    ("users", "totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
-    ("users", "totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
-    ("users", "totp_last_step", "ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0"),
-];
 
 const GENESIS: &str = "GENESIS";
 
@@ -409,7 +287,7 @@ pub fn sha256_file_hex(p: &Path) -> String {
     sha256_hex(&std::fs::read(p).unwrap())
 }
 
-fn sha256_hex(b: &[u8]) -> String {
+pub(crate) fn sha256_hex(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
 }
 
@@ -540,7 +418,7 @@ impl Db {
         finish_interrupted_flush(path);
         let mut conn = Connection::open_in_memory()?;
         let prev = with_suffix(path, ".prev");
-        let mut loaded = false;
+        let mut loaded = None;
         let mut damaged = vec![];
         for cand in [path.to_path_buf(), prev.clone()] {
             if !cand.exists() {
@@ -561,7 +439,7 @@ impl Db {
                         cand.display()
                     );
                 }
-                loaded = true;
+                loaded = Some(cand);
                 break;
             }
             let bad = with_suffix(&cand, &format!(".corrupt-{}", unix_now()));
@@ -570,14 +448,24 @@ impl Db {
             damaged.push(bad.file_name().unwrap_or_default().to_string_lossy().into_owned());
             conn = Connection::open_in_memory()?;
         }
-        if !loaded && !damaged.is_empty() {
+        if loaded.is_none() && !damaged.is_empty() {
             tracing::error!("no valid database found, so TapKVM starts with an empty one: no accounts and no settings. Restore a backup");
         }
-        let db = Self::init(conn, Some(path.to_path_buf()))?;
+        let from = migrate::format_of(&conn)?;
+        if let Some(file) = &loaded {
+            migrate::before(path, file, from);
+        }
+        let db = Self::init(conn, Some(path.to_path_buf())).with_context(|| {
+            format!("cannot open the database {} (format {from}) with this version. The file did not change", path.display())
+        })?;
+        if loaded.is_some() && from < migrate::LATEST {
+            tracing::info!("database changed from format {from} to {}", migrate::LATEST);
+            let _ = db.audit("system", "", "db.migrated", &format!("format {from} to {}", migrate::LATEST), "ok");
+        }
         // Accounts and settings changed, and nobody did that (CC7.2, A1.2).
         if !damaged.is_empty() {
             let kept = format!("damaged: {}", damaged.join(", "));
-            let _ = match loaded {
+            let _ = match loaded.is_some() {
                 true => db.audit("system", "", "db.recovered", &format!("the previous save is in use, {kept}"), "ok"),
                 false => db.audit("system", "", "db.lost", &format!("started empty, {kept}"), "failed"),
             };
@@ -602,17 +490,7 @@ impl Db {
 
     pub(super) fn init(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
         conn.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY;")?;
-        conn.execute_batch(SCHEMA)?;
-        for (table, col, sql) in MIGRATIONS {
-            let exists: bool = conn
-                .prepare(&format!("PRAGMA table_info({table})"))?
-                .query_map([], |r| r.get::<_, String>(1))?
-                .filter_map(|x| x.ok())
-                .any(|c| c == *col);
-            if !exists {
-                conn.execute_batch(sql)?;
-            }
-        }
+        migrate::run(&conn, migrate::STEPS)?;
         // Built-in permission groups, and (once) existing users into the group
         // matching their old role: admin -> Administrator, viewer -> Viewer.
         for g in crate::perm::BUILTINS {

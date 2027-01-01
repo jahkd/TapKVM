@@ -219,6 +219,10 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 In kiosk mode, TapKVM is the Home app. This is not a lock: a person at the tablet can open the settings of Android and other apps. A tablet without a screen lock shows the default box to each person near it. Sign it in with an account that can only do what the tablet needs.
 
+**Device details of a viewer (D259):** an app or the preview tells the box what its device is only if the person there allows it. The switch is off by default, and its text lists what goes out. An admin with `users.view` sees the details after a confirmation (elevated mode), and each look is audited. The box keeps them in memory until the viewer disconnects. They are not in the database, the logs, a backup or the diagnostics bundle.
+
+**Stream reports (D262):** with the same consent, the app sends numbers about its stream each ten seconds. The box takes one each 8 seconds at most and keeps 60. It refuses values that cannot be, and more data than it sent to this viewer. No stream, level or permission depends on them. They go only over encrypted connections, also through remote access.
+
 **Restart of the box from the apps (D198):** *Postpone* goes only over TLS. The box checks the right again for each request (D197).
 
 **Update service of the client packages (D198):** a .deb or .rpm of the desktop client has a root service, `tapkvm-client-update`, for updates without a password. A user can only ask, and the service trusts nothing from a user:

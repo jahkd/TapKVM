@@ -287,10 +287,24 @@ impl State {
     pub fn new_connection(&mut self) {
         self.claim = self.full_claim;
     }
+    /// The decoder, and why it is not the graphics chip.
+    fn words(&self) -> String {
+        let why = self.why.as_ref().map(|w| format!(". The graphics chip is not used: {w}")).unwrap_or_default();
+        format!("{}{why}", self.label)
+    }
     /// For Preferences: the choice of the person can be another one, when the hardware failed.
     pub fn in_use(&self) -> String {
-        let why = self.why.as_ref().map(|w| format!(". The graphics chip is not used: {w}")).unwrap_or_default();
-        format!("In use now: {}{why}", self.label)
+        format!("In use now: {}", self.words())
+    }
+    /// For the details of this viewer on the box (D259).
+    pub fn about(&self) -> tapkvm_proto::Control {
+        let c = &self.full_claim;
+        tapkvm_proto::Control::ClientInfo {
+            app: concat!("TapKVM for computers ", env!("CARGO_PKG_VERSION")).into(),
+            system: crate::computer::words().into(),
+            playing: self.words(),
+            hardware: format!("Plays up to {}×{} at {}", c.width, c.height, c.fps),
+        }
     }
     pub fn message(&self) -> tapkvm_proto::Control {
         tapkvm_proto::Control::DecoderInfo {

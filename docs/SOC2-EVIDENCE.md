@@ -134,7 +134,7 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
   - `automation.set`
   - `clock.set`, `clock.settings`, `clock.sync`
   - `compliance.fix`, `compliance.fix.result`
-  - `db.flush`, `db.lost`, `db.recovered`, `db.repaired`, `db.restored`
+  - `db.flush`, `db.lost`, `db.migrated`, `db.recovered`, `db.repaired`, `db.restored`
   - `hardening.reapply`
   - `job.run`, `job.schedule`
   - `listbugs.check`
@@ -149,7 +149,7 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
 The audit trail is hash-chained, with verification and forwarding. Alerts tell admins about problems. An hourly health check includes the TPM and the hardware clock. Control of the source (keyboard, power, console, input) is audited, and so are server stops and board restarts. When the card runs in another board, the power pins stay off until an admin confirms them, and both events are audited.
 
 - **Code:** `db/logs.rs`, `audit_forward.rs`, `alerts.rs`, `health.rs`, `monitor.rs`, `kvm/`, `power.rs`, `console.rs`
-- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`, `a_new_board_is_noticed_once_and_says_what_to_check`, `power_pins_wait_for_a_confirmation_on_another_board`, `the_page_shows_the_list_and_only_a_settings_manager_tests_again`
+- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`, `a_new_board_is_noticed_once_and_says_what_to_check`, `power_pins_wait_for_a_confirmation_on_another_board`, `the_page_shows_the_list_and_only_a_settings_manager_tests_again`, `the_details_of_a_viewer_need_elevation_and_leave_an_audit_entry`, `details_and_reports_come_through_the_tunnel`, `false_and_fast_reports_do_not_count`
 - **Security checks:**
   - `audit_chain`: Audit trail intact
   - `clock`: Clock synchronised
@@ -167,14 +167,14 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
   - `kvm.adapter_speed`, `kvm.change`, `kvm.end`, `kvm.firmware_bootsel`, `kvm.firmware_update`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`
   - `power.force_off`, `power.pins_confirmed`, `power.press`, `power.reset`, `power.settings`, `power.wake`
   - `server.stop`
-  - `viewer.kick`
+  - `viewer.details`, `viewer.kick`
 
 ## CC8.1 — Change management: software updates
 
 Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically, with an audit entry and an alert. Signed releases install by themselves at night, unless an admin turned that off. After an update of a .deb or .rpm install, the package manager gets the signed package of the same version (`update.package_record`). Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
 
 - **Code:** `update.rs`, `update_github.rs`, `auto_update.rs`, `api/update.rs`, `viewer_builds.rs`, `netd_tools.rs`, `netd_lynis.rs`
-- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_on_hold_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`, `an_update_that_went_back_or_failed_is_audited_and_alerts`, `a_killed_update_job_gets_an_end_and_the_next_update_starts`, `the_last_release_can_use_the_database_of_this_version`
+- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_on_hold_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`, `an_update_that_went_back_or_failed_is_audited_and_alerts`, `a_killed_update_job_gets_an_end_and_the_next_update_starts`, `the_last_release_can_use_the_database_of_this_version`, `an_older_database_gets_the_tables_of_a_new_one`, `a_step_that_fails_leaves_the_database_as_it_was`, `each_format_of_the_database_has_its_own_number`
 - **Security checks:**
   - `dev_build`: Production build (no test switches)
   - `self_update`: TapKVM installs its own updates
@@ -189,7 +189,7 @@ Update packages are signed. TapKVM checks the version, CPU and signature before 
 
 Backups use AES-256-GCM encryption with the device key and the recovery passphrase, and carry the TPM-sealed device key. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The database is saved with a checksum and keeps the save before it. An hourly check writes a damaged save again. At the start, TapKVM uses the older save or a new certificate if a file is damaged, and tells the administrators.
 
-- **Code:** `db/mod.rs`, `db/persistence.rs`, `tls.rs`, `backup_crypt.rs`, `netd_admin/backup.rs`, `netd_admin/restore.rs`, `restore_sync.rs`
+- **Code:** `db/mod.rs`, `db/migrate.rs`, `db/persistence.rs`, `tls.rs`, `backup_crypt.rs`, `netd_admin/backup.rs`, `netd_admin/restore.rs`, `restore_sync.rs`
 - **Tests:** `a_restore_on_hardware_without_a_tpm_unbinds_openly`, `a_backup_is_checked_and_described_before_anything_changes`, `a_backup_that_is_wrong_in_any_way_is_refused_and_nothing_stays_staged`, `a_restore_whose_service_does_not_come_back_is_rolled_back`, `a_restore_never_opens_the_admin_page_to_the_internet`, `accounts_kept_in_a_restore_keep_their_own_groups`, `damaged_database_files_fall_back_and_are_kept`, `random_power_cuts_never_lose_more_than_the_interrupted_save`, `a_start_with_an_older_save_or_with_none_is_audited`, `a_save_that_changes_on_the_disk_is_found_and_written_again`, `the_read_test_shows_on_the_health_page`, `a_damaged_certificate_or_key_is_replaced_at_the_start`, `errors_of_the_start_reach_the_bell`
 - **Security checks:**
   - `backup_recovery`: Backups can be restored on a new device
@@ -200,13 +200,13 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
   - `setup_hotspot`: Setup hotspot (way back in without a network)
 - **Audit events:**
   - `backup.accounts_changed`, `backup.create`, `backup.created`, `backup.delete`, `backup.download`, `backup.recovery_removed`, `backup.recovery_set`, `backup.restore`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`
-  - `db.flush`, `db.lost`, `db.recovered`, `db.repaired`, `db.restored`
+  - `db.flush`, `db.lost`, `db.migrated`, `db.recovered`, `db.repaired`, `db.restored`
   - `restore.merge`, `restore.sync`
   - `tls.ciphers`, `tls.install`, `tls.replaced`, `tls.self_signed`
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 220 routes, each with the permission that guards it. 117 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 221 routes, each with the permission that guards it. 118 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 

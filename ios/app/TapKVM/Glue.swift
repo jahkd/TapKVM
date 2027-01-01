@@ -12,6 +12,15 @@ import os
 
 private let logger = Logger(subsystem: "org.tapkvm.ios", category: "engine")
 
+/// The system and the model (`iPhone14,5`), for the details of this viewer on the box (D259).
+@MainActor
+private func deviceWords() -> String {
+    var info = utsname()
+    uname(&info)
+    let model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    return "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion), \(model)"
+}
+
 /// Start the engine, once, before the first call.
 @MainActor
 func startEngine() {
@@ -21,7 +30,7 @@ func startEngine() {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? folder.setResourceValues(values)
-    tapkvm_start(folder.path(percentEncoded: false), UIDevice.current.model, engineCalls)
+    tapkvm_start(folder.path(percentEncoded: false), UIDevice.current.model, deviceWords(), engineCalls)
     Engine.shared.ask("videoHardware", ["limits": VideoHardware.limits])
 }
 

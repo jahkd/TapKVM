@@ -38,13 +38,14 @@ fn give(s: Option<String>) -> *mut c_char {
 /// # Safety
 /// The texts are valid during the call, and the functions of `app` as long as the app runs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tapkvm_start(folder: *const c_char, model: *const c_char, app: TapkvmApp) {
+pub unsafe extern "C" fn tapkvm_start(folder: *const c_char, model: *const c_char, device: *const c_char, app: TapkvmApp) {
     // SAFETY: as the caller says.
-    let (folder, model) = unsafe { (text(folder), text(model)) };
+    let (folder, model, device) = unsafe { (text(folder), text(model), text(device)) };
     let _ = catch_unwind(|| {
         ENGINE.get_or_init(|| {
             app::log_to(app);
             tapkvm_mobile::app::set(tapkvm_mobile::app::App { system: "iOS", version: env!("CARGO_PKG_VERSION") });
+            tapkvm_mobile::app::describe(device);
             let mut e = Engine::new(Some(Path::new(&folder).join("boxes.json")), Box::new(Keychain(app)), Arc::new(Pictures(app)));
             e.name_device(&model);
             e.sound = Arc::new(Sound::new(Box::new(Speaker(app))));

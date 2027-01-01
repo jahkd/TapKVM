@@ -46,6 +46,30 @@ pub struct StreamStatus {
     pub hint: Option<String>,
 }
 
+/// The device of a viewer in its own words (`client_info`, D259). In memory only, until it leaves.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct About {
+    pub app: String,
+    pub system: String,
+    pub playing: String,
+    pub hardware: String,
+}
+
+impl About {
+    /// The texts come from the network: one line each, at most 300 characters, and no characters
+    /// that hide or turn a text.
+    pub fn new(app: &str, system: &str, playing: &str, hardware: &str) -> Self {
+        let hidden = |c: char| {
+            c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        };
+        let line = |t: &str| t.chars().filter(|c| !hidden(*c)).take(300).collect::<String>().trim().to_string();
+        Self { app: line(app), system: line(system), playing: line(playing), hardware: line(hardware) }
+    }
+}
+
+/// How many changes of its details a viewer can send: some at once, then one each 5 seconds.
+const ABOUT_BURST: u32 = 10;
+
 /// Live information about a connected viewer (shown in the admin GUI).
 #[derive(Debug, Serialize)]
 pub struct ViewerInfo {
@@ -77,6 +101,15 @@ pub struct ViewerInfo {
     pub client_fps: Option<f32>,
     /// What it can decode (`decoder_info`). `None`: it did not say, so 1080p30 at most.
     pub decoder: Option<Decoder>,
+    /// Personal data: never in the list, only for [`Hub::about`].
+    #[serde(skip)]
+    about: Option<About>,
+    /// Changes of `about` that count, and since when.
+    #[serde(skip)]
+    about_left: (u32, Instant),
+    /// Its stream as it says, only while `about` is there (D262).
+    #[serde(skip)]
+    reports: Option<crate::stream_report::Reports>,
     /// It has until then to say it, before the picture for everyone becomes smaller.
     #[serde(skip)]
     pub silent_until: Option<Instant>,
@@ -539,6 +572,9 @@ impl Hub {
                 rtt_ms: None,
                 client_fps: None,
                 decoder: None,
+                about: None,
+                about_left: (ABOUT_BURST, Instant::now()),
+                reports: None,
                 silent_until: wait.map(|d| self.now() + d),
                 stream: StreamId::Main,
                 stream_reason: None,
@@ -639,6 +675,48 @@ impl Hub {
             self.membership.notify_one();
         }
         changed
+    }
+
+    /// Viewer `id` says what its device is.
+    pub fn note_about(&self, id: u64, about: About) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            // Empty: the person withdrew the consent. That always counts.
+            if about == About::default() {
+                (v.about, v.reports) = (None, None);
+                return;
+            }
+            let now = Instant::now();
+            let more = (now.duration_since(v.about_left.1).as_secs() / 5).min(ABOUT_BURST.into()) as u32;
+            if more > 0 {
+                v.about_left = ((v.about_left.0 + more).min(ABOUT_BURST), now);
+            }
+            if v.about_left.0 == 0 {
+                return;
+            }
+            v.about_left.0 -= 1;
+            v.about = Some(about);
+            v.reports.get_or_insert_with(|| crate::stream_report::Reports::new(now, v.bytes_sent.load(Ordering::Relaxed)));
+        }
+    }
+
+    /// The last ten seconds of viewer `id`. Without the details of its device, nothing is kept.
+    pub fn note_report(&self, id: u64, r: &tapkvm_proto::StreamReport) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id)
+            && let Some(list) = v.reports.as_mut()
+        {
+            let hardware = v.decoder.as_ref().is_some_and(|d| d.hardware);
+            list.add(r, Instant::now(), crate::events::now_ms(), v.bytes_sent.load(Ordering::Relaxed), hardware);
+        }
+    }
+
+    /// The stream of viewer `id` in its own reports, with what they say.
+    pub fn reports(&self, id: u64) -> Option<serde_json::Value> {
+        self.viewers.lock().unwrap().get(&id)?.reports.as_ref().map(|r| r.json())
+    }
+
+    /// The device of viewer `id`, if it said so.
+    pub fn about(&self, id: u64) -> Option<About> {
+        self.viewers.lock().unwrap().get(&id)?.about.clone()
     }
 
     /// How many viewers cannot play `l`. One that is new and did not say it yet does not count.
@@ -761,6 +839,7 @@ impl Hub {
                 j["bytes_sent"] = v.bytes_sent.load(Ordering::Relaxed).into();
                 j["lagging"] = v.lagging.load(Ordering::Relaxed).into();
                 j["skipped"] = v.skipped.load(Ordering::Relaxed).into();
+                j["details"] = v.about.is_some().into();
                 j
             })
             .collect()

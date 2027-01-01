@@ -29,7 +29,7 @@ typedef struct {
 } TapkvmApp;
 
 // Start the engine, once. `folder`: where the boxes are kept. `model`: the name of the device.
-void tapkvm_start(const char *folder, const char *model, TapkvmApp app);
+void tapkvm_start(const char *folder, const char *model, const char *device, TapkvmApp app);
 // A call of the engine with JSON arguments. Give the answer back with tapkvm_free. NULL: no such call.
 char *tapkvm_call(const char *name, const char *arguments);
 void tapkvm_free(char *answer);

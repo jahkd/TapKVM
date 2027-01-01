@@ -582,6 +582,12 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                 decoder = Some(d);
                                 look = true;
                             }
+                            // About the device of a person: never over the unencrypted link (D262).
+                            Ok(Control::ClientInfo { .. } | Control::StreamReport(_)) if plain => {}
+                            Ok(Control::ClientInfo { app: name, system, playing, hardware }) => {
+                                app.hub.note_about(h.id, crate::hub::About::new(&name, &system, &playing, &hardware));
+                            }
+                            Ok(Control::StreamReport(r)) => app.hub.note_report(h.id, &r),
                             Ok(Control::RequestKeyframe) => {} // keyframes come every second anyway
                             Ok(
                                 m @ (Control::KvmTake

@@ -1,0 +1,1 @@
+import{An as e,In as t,Nn as n,kn as r,qn as i}from"./app-CQWqerHK.js";var a={class:`qr`},o=[`src`,`alt`],s=t({__name:`QrCode`,props:{svg:{},label:{}},setup(t){let s=r(()=>`data:image/svg+xml,${encodeURIComponent(t.svg)}`);return(r,c)=>(i(),n(`div`,a,[e(`img`,{src:s.value,alt:t.label},null,8,o)]))}});export{s as t};

@@ -1064,6 +1064,112 @@ fn the_box_hears_what_this_phone_decodes() {
     assert_eq!(next(), Control::Pong { t: 7 }, "told once");
 }
 
+/// The box gets the details of this device only while the person allows it (D259).
+#[test]
+fn device_details_go_to_the_box_only_with_consent() {
+    use crate::fake_server::{frame, recv, send, until_closed};
+    let key = h264_keyframe(64, 48);
+    let (got_tx, got) = std::sync::mpsc::channel();
+    let (go_tx, go) = std::sync::mpsc::channel::<()>();
+    let go = Arc::new(Mutex::new(go));
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, key, go) = (got_tx.clone(), key.clone(), go.clone());
+        Reply::ws(move |ws| {
+            crate::fake_server::greet(ws, "1.7.1");
+            assert!(matches!(recv(ws), Some(Control::DecoderInfo { .. })));
+            for t in 0..6 {
+                let _ = go.lock().unwrap().recv();
+                frame(ws, MediaKind::Video, flags::KEYFRAME, 1, t, &key);
+                send(ws, &Control::Ping { t });
+                loop {
+                    match recv(ws) {
+                        Some(Control::Pong { t: n }) if n == t => break,
+                        Some(Control::ClientInfo { app, playing, .. }) => got_tx.send((t, app, playing)).unwrap(),
+                        Some(_) => {}
+                        None => return,
+                    }
+                }
+            }
+            drop(got_tx);
+            until_closed(ws);
+        })
+    });
+    let decoding = Arc::new(Decoding::with(false));
+    let out =
+        Output { sink: Arc::new(|_: &Frame| {}), decoding: decoding.clone(), sound: Default::default(), recording: Default::default() };
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);
+    let step = || {
+        go_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+    };
+    step();
+    wait_for("the picture", || lv.frame.lock().unwrap().is_some());
+    step();
+    assert!(got.try_recv().is_err(), "nothing without the consent");
+    decoding.share.store(true, Ordering::Relaxed);
+    step();
+    let (_, app, playing) = got.recv_timeout(Duration::from_secs(10)).expect("the details");
+    assert!(app.starts_with("TapKVM for Android ") && playing.contains("software"), "{app} {playing}");
+    step();
+    assert!(got.try_recv().is_err(), "once");
+    decoding.share.store(false, Ordering::Relaxed);
+    step();
+    let (_, app, playing) = got.recv_timeout(Duration::from_secs(10)).expect("the withdrawal");
+    assert_eq!((app.as_str(), playing.as_str()), ("", ""), "the box forgets them");
+}
+
+/// Each ten seconds, and only with the consent (D262).
+#[test]
+fn a_stream_report_goes_to_the_box_each_ten_seconds() {
+    use crate::fake_server::{frame, greet, recv, until_closed};
+    let run = |share: bool| {
+        let key = h264_keyframe(64, 48);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = Server::start(move |r| {
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            let (tx, key) = (tx.clone(), key.clone());
+            Reply::ws(move |ws| {
+                greet(ws, "1.7.1");
+                assert!(matches!(recv(ws), Some(Control::DecoderInfo { .. })));
+                for t in 0..112 {
+                    frame(ws, MediaKind::Video, flags::KEYFRAME, 1, t, &key);
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                crate::fake_server::send(ws, &Control::Ping { t: 1 });
+                let mut reports = vec![];
+                loop {
+                    match recv(ws) {
+                        Some(Control::StreamReport(r)) => reports.push(r),
+                        Some(Control::Pong { .. }) | None => break,
+                        Some(_) => {}
+                    }
+                }
+                tx.send(reports).unwrap();
+                until_closed(ws);
+            })
+        });
+        let decoding = Arc::new(Decoding::with(false));
+        decoding.share.store(share, Ordering::Relaxed);
+        let out = Output { sink: Arc::new(|_: &Frame| {}), decoding, sound: Default::default(), recording: Default::default() };
+        let _lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);
+        rx.recv_timeout(Duration::from_secs(40)).expect("the end of the stream")
+    };
+    std::thread::scope(|t| {
+        let silent = t.spawn(|| run(false));
+        let got = run(true);
+        assert_eq!(got.len(), 1, "{got:?}");
+        let r = got[0];
+        assert!((50..=110).contains(&r.received) && r.shown > 0 && r.shown <= r.received + 2, "{r:?}");
+        assert!((r.width, r.height) == (64, 48) && r.decode_ms > 0.0 && r.longest_gap_ms >= 90, "{r:?}");
+        assert!(silent.join().unwrap().is_empty(), "nothing without the consent");
+    });
+}
+
 /// The sound of the box comes out of this phone (D226), and the app knows if the box has any.
 #[test]
 fn the_sound_of_the_stream_is_played() {

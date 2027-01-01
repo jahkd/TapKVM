@@ -69,6 +69,9 @@ pub struct ShownPrefs {
     pub default: Option<String>,
 }
 
+/// What the box gets with *Share device details* (D259): each part of `State::about`.
+const SHARED_DETAILS: &str = "An admin of the box can then see the version of this app, the system and the processor. They also see what decodes the video, and what the video hardware can do. Each ten seconds, the app also sends numbers about the stream, such as its speed and lost pictures. It sends no picture. It has no names, addresses or files. The box forgets it when you disconnect.";
+
 /// The values of *Video decoding* with their texts. Automatic depends on the system.
 fn decoding_choices(automatic_uses_hardware: bool) -> [(VideoDecoding, &'static str, &'static str); 3] {
     let automatic = if automatic_uses_hardware {
@@ -670,6 +673,15 @@ impl TapKvmApp {
                         ui.weak("Empty: the repository built into this client. Only releases signed with TapKVM's release key are used.");
                     }
                 });
+                ui.end_row();
+            });
+            heading(ui, "Diagnostics");
+            super::look::form(ui, "pref-diag", 6.0, |ui| {
+                super::look::no_name(ui);
+                ui.checkbox(&mut draft.share_details, "Share device details with the box");
+                ui.end_row();
+                super::look::no_name(ui);
+                ui.add(egui::Label::new(egui::RichText::new(SHARED_DETAILS).small()).wrap());
                 ui.end_row();
             });
         });

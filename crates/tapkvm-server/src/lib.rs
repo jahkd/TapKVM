@@ -129,6 +129,7 @@ mod stats;
 mod storage;
 mod storage_locations;
 mod stream;
+mod stream_report;
 mod sysinfo;
 mod syslog;
 #[cfg_attr(not(unix), allow(dead_code))]
