@@ -296,6 +296,49 @@ class ScreensTest {
     }
 
     @Test
+    fun aTouchpadWhoseButtonComesAfterThePressDragsAbsolute() = aTouchpadDrags("absolute", press = 0, move = MotionEvent.BUTTON_PRIMARY)
+
+    @Test
+    fun aTouchpadWhoseButtonComesAfterThePressDragsRelative() = aTouchpadDrags("relative", press = 0, move = MotionEvent.BUTTON_PRIMARY)
+
+    @Test
+    fun aTouchpadWhoseMovementLosesTheButtonDragsAbsolute() = aTouchpadDrags("absolute", press = MotionEvent.BUTTON_PRIMARY, move = 0)
+
+    @Test
+    fun aTouchpadWhoseMovementLosesTheButtonDragsRelative() = aTouchpadDrags("relative", press = MotionEvent.BUTTON_PRIMARY, move = 0)
+
+    /** Only one of the press and the movement says which button is down ([press], [move]): a drag, and no wheel. */
+    private fun aTouchpadDrags(type: String, press: Int, move: Int) {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true,\"mouse\":\"$type\"")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        lateinit var root: View
+        show {
+            root = LocalView.current
+            ViewerScreen(m, m.screen as Screen.Viewer, {}) {}
+        }
+        val c = rule.onNodeWithTag("picture").fetchSemanticsNode().boundsInRoot.center
+        val began = SystemClock.uptimeMillis()
+        fun raw(action: Int, x: Float, buttons: Int) {
+            val prop = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val at = MotionEvent.PointerCoords().apply { this.x = x; y = c.y; pressure = 1f }
+            rule.runOnUiThread { root.dispatchTouchEvent(MotionEvent.obtain(began, SystemClock.uptimeMillis(), action, 1, arrayOf(prop), arrayOf(at), 0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)) }
+        }
+        rule.runOnIdle { e.calls.clear() }
+        raw(MotionEvent.ACTION_DOWN, c.x, press)
+        repeat(4) { raw(MotionEvent.ACTION_MOVE, c.x + (it + 1) * 30f, move) }
+        raw(MotionEvent.ACTION_UP, c.x + 120f, 0)
+        rule.runOnIdle {
+            val said = e.calls.filter { it.startsWith("pointer") || it.startsWith("moved") }
+            val buttons = said.map { it.split(' ')[3] }
+            assertTrue("the button is down while it moves, then up: $said", buttons.size >= 5 && buttons.dropLast(1).all { it == "1" } && buttons.last() == "0")
+            assertTrue("no wheel: $said", said.none { "wheel" in it || it.startsWith("moved") && !it.endsWith(" 0") })
+        }
+    }
+
+    @Test
     fun theRelativeTypeClicksAndDragsWithTheFingers() {
         // On the screen, as a hand does it, with the source of a DVR (D238, D239).
         e.boxes = SIGNED_IN

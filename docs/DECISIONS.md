@@ -4122,3 +4122,13 @@ Most visits to a box are short. The details of D259 and the reports of D262 were
 **The video hardware has about 5 seconds.** A phone with two ways through memory needed about 7 seconds until software started: one second for the first decoder to open, two seconds for each way, and the waits for a keyframe. Now all ways together have 4 seconds for the first picture, and software starts with the next keyframe. The first way keeps its two seconds, so hardware that only starts slowly is still used.
 
 The live preview of the admin page has no device, so its details are never kept.
+
+## D264 — A drag with a touchpad keeps its button (2027-01-01)
+
+On a Chromebook with FydeOS, a click with the touchpad worked in the Android app, and a drag did not. A drag with a finger on a touchscreen worked. The app read the button from each event of Android, and one without a button was a release, or a scroll with two fingers (D239).
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| A movement that does not say its button | a release; **the button stays down until Android says that the press ended** | The drag goes on | Android sends a separate event for the release |
+| A press without a button, and then a movement with one | a scroll, as before; **a drag from the place of the press** | The wheel does not turn | Two fingers that scroll never have a button |
+| When the app captures the mouse (D236) | at the press; **after the release** | The first drag moves the pointer as a free mouse | A new owner of the mouse ends the press in the middle |

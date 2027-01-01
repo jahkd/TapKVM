@@ -73,14 +73,18 @@ fun buttonsOf(b: PointerButtons): Int =
     (if (b.isPrimaryPressed) LEFT else 0) or (if (b.isSecondaryPressed) RIGHT else 0) or (if (b.isTertiaryPressed) MIDDLE else 0) or
         (if (b.isBackPressed) BACK else 0) or (if (b.isForwardPressed) FORWARD else 0)
 
-/** Feeds a real mouse to [RealMouse], before the fingers see its events. [bottom]: the pointer is at the lower edge. */
-/** [pan]: two fingers on a touchpad that move this far are one step of the wheel. */
-suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, pan: Float, bottom: () -> Unit, pressed: () -> Unit = {}) {
+/**
+ * Feeds a real mouse to [RealMouse], before the fingers see its events. [bottom]: the pointer is
+ * at the lower edge. [pan]: two fingers on a touchpad that move this far are one step of the
+ * wheel. [clicked]: the last button is up again.
+ */
+suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, pan: Float, bottom: () -> Unit, clicked: () -> Unit = {}) {
     val mouse = RealMouse(out, relative)
     try {
         awaitPointerEventScope {
             // Where two fingers on a touchpad were (before Android 14).
-            var swipe: Float? = null
+            var swipe: Offset? = null
+            var held = 0
             while (true) {
                 val e = awaitPointerEvent(PointerEventPass.Initial)
                 // A touchpad can say that it is a finger. A touchscreen has another source.
@@ -90,15 +94,22 @@ suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, pa
                 if (w <= 0f || h <= 0f) continue
                 // Before Android 14, two fingers on a touchpad are a press without a button. The
                 // place moves with the content, so it is the wheel and not a drag (D239).
-                if (e.type == PointerEventType.Press && e.motionEvent?.buttonState == 0) swipe = c.position.y
+                // A touchpad can leave the button out while it moves: the button stays down until the release.
+                val said = buttonsOf(e.buttons)
+                val buttons = if (said == 0 && c.pressed && e.type == PointerEventType.Move) held else said
+                if (e.type == PointerEventType.Press && e.motionEvent?.buttonState == 0) swipe = c.position
+                // A button that comes after its press is a drag from there, and no scroll.
+                if (buttons != 0) swipe = null.also { swipe?.let { mouse.move(it.x / w, it.y / h, buttons) } }
                 swipe?.let {
-                    mouse.wheel((it - c.position.y) / pan)
-                    swipe = if (c.pressed) c.position.y else null
+                    mouse.wheel((it.y - c.position.y) / pan)
+                    swipe = if (c.pressed) c.position else null
                     e.changes.forEach { c -> c.consume() }
                 }
                 if (swipe != null || e.type == PointerEventType.Release && e.changes.all { it.isConsumed }) continue
-                if (e.type == PointerEventType.Exit && buttonsOf(e.buttons) == 0) mouse.gone() else mouse.move(c.position.x / w, c.position.y / h, buttonsOf(e.buttons))
-                if (e.type == PointerEventType.Press) pressed()
+                if (e.type == PointerEventType.Exit && buttons == 0) mouse.gone() else mouse.move(c.position.x / w, c.position.y / h, buttons)
+                // Not while a button is down: a new owner of the mouse ends the drag.
+                if (held != 0 && buttons == 0) clicked()
+                held = buttons
                 if (e.type == PointerEventType.Scroll) mouse.wheel(c.scrollDelta.y)
                 // Two fingers on a touchpad, from Android 14 (D239): pixels, not steps of a wheel.
                 if (e.type == PointerEventType.PanMove) mouse.wheel(c.panOffset.y / pan)

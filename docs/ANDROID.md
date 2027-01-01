@@ -228,7 +228,7 @@ These items work:
     in *More*, *Mouse type* (D255). Your pointer stays free, and the pointer of
     the source goes to its place. If the two pointers drift apart, select *Reset the pointer position*.
   - On a touchpad, two fingers turn the wheel, and a tap with two fingers is a
-    right click (D239).
+    right click (D239). To drag, press the touchpad and move (D264).
   - Kiosk mode needs a system with a Home app that can change. If the system
     has none, the app says so.
 - **Wrong colours (D244):** some video hardware reports no error and shows a
