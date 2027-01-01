@@ -1,7 +1,8 @@
 //! Tests of `decode.rs`: the choice between hardware and software, and the other process
 //! with a stand-in for the graphics chip. No real graphics chip.
 
-use super::worker::{Chip, Link, Pipes, open_with, pipes_of, serve};
+use super::rows::packed;
+use super::worker::{Chip, Link, MOST_CHIPS, Pipes, open_with, pipes_of, serve};
 use super::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -313,6 +314,54 @@ fn the_first_graphics_chip_that_passes_the_test_is_used() {
     assert_eq!(why(opens_with(Fault::Nothing, 0)), "Stand-in chip: it gave no test picture");
     assert!(why(open_with(&|_| stand_in(None), (320, 240))).contains("no graphics chip"));
     assert!(why(open_with(&|_| Err(std::io::Error::other("no such file")), (320, 240))).contains("no such file"));
+}
+
+#[test]
+fn the_second_way_is_tried_when_the_first_has_no_good_chip() {
+    // A driver without the first way, one that fails there, and one with wrong pictures there.
+    let first: [fn() -> std::io::Result<Pipes>; 3] =
+        [|| stand_in(None), || stand_in(Some(Err("no library".into()))), || stand_in(Some(Ok((Fault::WrongPicture, 0))))];
+    for way in first {
+        let asked = std::sync::Mutex::new(vec![]);
+        let spawn = |n: usize| {
+            asked.lock().unwrap().push(n);
+            match n {
+                0 => way(),
+                MOST_CHIPS => stand_in(Some(Ok((Fault::None, 0)))),
+                _ => stand_in(None),
+            }
+        };
+        assert!(open_with(&spawn, (320, 240)).is_ok());
+        assert_eq!(asked.lock().unwrap().last(), Some(&MOST_CHIPS), "the first chip of the second way");
+    }
+    // The reasons of both ways are there.
+    let e = open_with(
+        &|n| {
+            stand_in(match n {
+                0 => Some(Err("one".into())),
+                MOST_CHIPS => Some(Err("two".into())),
+                _ => None,
+            })
+        },
+        (320, 240),
+    );
+    let e = e.err().unwrap();
+    assert!(e.contains("one") && e.contains("two"), "{e}");
+}
+
+#[test]
+fn the_rows_of_a_picture_come_without_the_space_between_them() {
+    // 4 x 2 visible at (2, 2) in rows of 10 bytes, 6 rows of brightness, then 3 rows of colour.
+    let (pitch, rows) = (10, 6);
+    let src: Vec<u8> = (0..pitch * (rows + rows / 2)).map(|i| i as u8).collect();
+    let got = packed(&src, pitch, rows, (2, 2), (4, 2)).unwrap();
+    assert_eq!(got, [22, 23, 24, 25, 32, 33, 34, 35, 72, 73, 74, 75]);
+    // A driver that says a wrong size gives an error, never a read outside the picture.
+    assert!(packed(&src, pitch, rows, (2, 2), (4, 6)).is_none());
+    assert!(packed(&src, pitch, rows, (8, 0), (4, 2)).is_none());
+    assert!(packed(&src[..50], pitch, rows, (0, 0), (4, 2)).is_none());
+    assert!(packed(&src, pitch, rows, (0, 0), (0, 2)).is_none());
+    assert!(packed(&src, pitch, usize::MAX, (0, 0), (4, 2)).is_none());
 }
 
 /// The statistics and the box name the way to the chip.

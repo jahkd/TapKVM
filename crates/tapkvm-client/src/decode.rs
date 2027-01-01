@@ -5,7 +5,11 @@
 //! ([`worker`]): a driver that crashes or hangs ends only that process. After an
 //! error, no picture for one second or a wrong size, the app goes on with OpenH264.
 
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod d3d11_sys;
 mod load;
+#[cfg(any(windows, test))]
+mod rows;
 // Also in the tests of the other systems, with stand-ins for the functions of macOS.
 #[cfg(any(target_os = "macos", test))]
 mod videotoolbox;
@@ -27,6 +31,9 @@ use tapkvm_proto::yuv::{Chroma, Colours, Picture};
 const VULKAN: &str = "vulkan";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const VIDEO_TOOLBOX: &str = "videotoolbox";
+/// The second way on Windows: its own decoder, for drivers without Vulkan Video.
+#[cfg_attr(not(windows), allow(dead_code))]
+const D3D11: &str = "d3d11";
 
 /// Video decoding on *Automatic*: does it use the graphics chip on Windows? `false`: software.
 /// *Hardware* in the preferences uses the chip in both cases.
@@ -82,7 +89,7 @@ pub type Size = (usize, usize);
 /// A decoder. Each picture is RGBA, opaque. All decoders follow the colours of the stream by
 /// the same rule (`tapkvm_proto::yuv`).
 pub trait Decoder: Send {
-    /// The name for the box: `openh264`, `vulkan` or `videotoolbox`.
+    /// The name for the box: `openh264`, `vulkan`, `d3d11` or `videotoolbox`.
     fn id(&self) -> &'static str;
     /// The name in the statistics.
     fn label(&self) -> String;

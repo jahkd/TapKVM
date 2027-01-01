@@ -5882,6 +5882,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows",
  "zbus",
 ]
 
