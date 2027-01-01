@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-01
+
 ### Changed
 
 - **Share diagnostics is a setting of each box (D263).** It was one switch for all boxes. It is off for each box until you turn it on. The old switch does not count, because the box now keeps the last 10 connections of the device for 30 days. Turn the switch off, and the box deletes them. The box needs 1.7.2 too.
