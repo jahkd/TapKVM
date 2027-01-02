@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-02
+
 ### Added
 
 - **The admin page installs the newest Pico firmware from GitHub (D275).** *System → Maintenance → Pico firmware* shows the version on the board, the one of TapKVM and the newest one. It installs a version, or installs the same one again. It works for the Pico, the Pico 2 and their W models. TapKVM checks the signature, the chip and the version before it sends the file. `admin kvm firmware --github` does the same.
