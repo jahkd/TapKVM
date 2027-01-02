@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-02
+
 ### Added
 
 - **Desktop: the video hardware of many more computers works (D269).** Before, the app needed a driver with Vulkan Video. Now it also uses the decoder of Windows (Direct3D 11), and VA-API on Linux. This covers Intel from the 6th generation and the small N and J chips. It also covers AMD processors with graphics, Radeon RX 400 and later, and GeForce GTX 10 and later. [The list](docs/CLIENT.md) has the details. On Windows, select *Hardware* in *Video decoding*.
