@@ -6,7 +6,7 @@ The client is a window program. It shows the picture and sound of a TapKVM box, 
 - macOS (Apple Silicon). From 1.0.15, Macs with an Intel processor are not supported (D147).
 - Linux (x86-64, ARM64 and ARMv7 with a desktop, including a Raspberry Pi 3B and up).
 
-[PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). The Android app ([ANDROID.md](ANDROID.md)) uses the same protocol (docs/PROTOCOL.md).
+[PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). The apps for phones and tablets use the same protocol ([PROTOCOL.md](PROTOCOL.md)): [ANDROID.md](ANDROID.md) and [IOS.md](IOS.md).
 
 From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. It does not run on a Pi Zero W, Pi 1 or RISC-V board.
 
@@ -194,7 +194,7 @@ The client watches and controls. You manage the users, video settings, mouse typ
 - **Hardware:** the graphics chip decodes the video if it can, on each system. The client then uses the chip also if software is faster. After a fault, the client continues in software.
 - **Software:** the client always decodes in software. Select this if the picture is wrong or stops.
 
-The change starts at the next keyframe, about one second later, also while a stream runs. The setting stays after an update. The Android app has the same three values.
+The change starts at the next keyframe, about one second later, also while a stream runs. The setting stays after an update. The apps for phones and tablets have the same three values.
 
 **What the graphics chip needs:**
 
@@ -258,7 +258,7 @@ TapKVM does not install drivers. Without a good driver, the client decodes in so
 - It tries the graphics chip again at the next connection to the box, also when the connection comes back by itself. After more faults it waits before it tries again: first 1 minute, then up to 1 hour. A change of the setting tries it at once.
 - With *Automatic*, if software on this computer can play clearly more than the graphics chip, the client stays in software. The slower chip helps while software does not keep up.
 - The client tells the box what it can play. While the computer is too busy, it tells the box a lower value. The full value comes back after 30 seconds with low load, or at a new connection. If this occurs again, the wait becomes longer, up to 16 minutes.
-- The colours follow the data in the stream: BT.601 or BT.709, limited or full range. A stream without this data is BT.601. The colours are the same with each decoder, and in the Android app.
+- The colours follow the data in the stream: BT.601 or BT.709, limited or full range. A stream without this data is BT.601. The colours are the same with each decoder, and in the apps for phones.
 - If the box changes the size of the picture, the client continues with the same decoder. The mouse stays at the same place of the source.
 
 The statistics (**S**) show the decoder in use and the size of the picture. If the client tries the graphics chip and then uses software, they also show the reason. On Windows, *Automatic* is software and does not try the chip, so there is no reason to show.

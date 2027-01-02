@@ -80,6 +80,7 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `cargo-docker/` | the build containers' crate cache |
 | `tools/` | downloaded tools (gitleaks, CodeQL). The checksums are in `scripts/fetch-*.sh` |
 | `android/`, `gradle/`, `target-android/` | the Android SDK and test key, the files of Gradle, and the build of the Rust engine (`scripts/build-android.sh`) |
+| `ios-build/` (on a Mac) | the iPhone and iPad app, its engine and the files of Xcode (`scripts/build-ios.sh`) |
 | `dev/` | the local dev server's database and test sign-in |
 | `logs/` | bootstrap, doctor and check logs, coverage report |
 
@@ -101,7 +102,7 @@ You can always remove it safely. Older versions kept some folders in the project
 
 **Branches:** short-lived feature branches off the default branch (`main`). One topic per branch.
 
-**Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, the distributions, fuzzing, and the cross, desktop, macOS and Android builds.
+**Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, the distributions, fuzzing, and the cross, desktop, macOS, iOS and Android builds.
 
 **Record keeping** (this is how anyone can take over):
 

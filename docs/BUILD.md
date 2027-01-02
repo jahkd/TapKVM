@@ -102,7 +102,7 @@ scripts/build-ios.sh                 # the app for devices. DEVELOPMENT_TEAM=<te
 ## Cross-compiling for the Pis, Linux and Windows
 
 ```bash
-scripts/build-all.sh                                   # all targets except Android → dist/prod/bin/<platform>/ (+ SHA256SUMS)
+scripts/build-all.sh                                   # all targets except Android and iOS → dist/prod/bin/<platform>/ (+ SHA256SUMS)
 scripts/build-all.sh armv7-unknown-linux-musleabihf    # one target
 scripts/build-all.sh --jobs 2                          # at most two builds at once (default: automatic)
 ```

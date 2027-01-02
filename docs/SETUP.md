@@ -218,7 +218,7 @@ journalctl -u tapkvm-server -e           # service log (kept in RAM)
 
 ## 8. Clients
 
-Install the client on each computer that must show the box ([CLIENT.md](CLIENT.md#install)). It runs on Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Older systems use `tapkvm-client-compat`. For a phone, see [ANDROID.md](ANDROID.md). Then, in its window:
+Install the client on each computer that must show the box ([CLIENT.md](CLIENT.md#install)). It runs on Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Older systems use `tapkvm-client-compat`. For a phone or a tablet, see [ANDROID.md](ANDROID.md) or [IOS.md](IOS.md). Then, in its window:
 
 1. Select the box under *On this network*, or type its address under *Add by address*. Then push **Add…**.
 2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.

@@ -18,7 +18,7 @@ TapKVM is one product from the camera connector of a small board to an app on a 
 | **Embedded hardware** | [Board profiles](BOARDS.md), [wiring](WIRING.md) with logic levels, and [firmware](../firmware/README.md) for the Raspberry Pi Pico and Arduino |
 | **Security** | Pinned certificates, Argon2id, TOTP, signed updates with rollback, and a hash-chained audit trail: [SECURITY.md](SECURITY.md). A list of evidence for a SOC 2 auditor: [SOC2-EVIDENCE.md](SOC2-EVIDENCE.md) |
 | **Networks** | Discovery on the local network, a setup hotspot, a firewall, and remote access that stays encrypted from the app to the box: [REMOTE-ACCESS.md](REMOTE-ACCESS.md) |
-| **Apps on five platforms** | One Rust core for Linux, Windows, macOS and Android (Kotlin, Jetpack Compose), and an admin page for browsers: [CLIENT.md](CLIENT.md), [ANDROID.md](ANDROID.md) |
+| **Apps on many platforms** | One Rust core for Linux, Windows, macOS, Android (Kotlin, Jetpack Compose), iPhone and iPad (SwiftUI). Also an admin page for browsers (Vue, TypeScript): [CLIENT.md](CLIENT.md), [ANDROID.md](ANDROID.md), [IOS.md](IOS.md) |
 | **Quality and releases** | Unit, end-to-end, upgrade, restore and fuzz tests, then signed packages with a software bill of materials: [TESTING.md](TESTING.md), [RELEASING.md](RELEASING.md) |
 | **Operation** | Backup and restore, alerts, self-repair, and one manual for the person who runs the box: [OPERATIONS.md](OPERATIONS.md) |
 

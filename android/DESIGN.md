@@ -141,6 +141,8 @@ components:
 
 # TapKVM Android
 
+The app for iPhone and iPad has the same colours, names and order of functions. Its controls are those of iOS ([docs/IOS.md](../docs/IOS.md)).
+
 ## Overview
 
 TapKVM puts the screen of another computer in your hand. The app is a **quiet frame around that picture**. The video of the box is the strongest thing on screen, and the app surfaces stay back. The model is a well-made system settings app or a remote-desktop client, not a media app. It has calm neutral surfaces, one accent colour, clear type, and large touch targets.

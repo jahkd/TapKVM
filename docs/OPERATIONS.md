@@ -31,6 +31,7 @@ sudo tapkvm-server admin device list | device revoke 7 | device reports 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
 sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
 sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)
+sudo tapkvm-server admin kvm firmware                       # the firmware of a Pico (D248); --update installs the one of this release, --github the newest one (D275)
 sudo tapkvm-server admin config set console.enabled=1 console.port=/dev/ttyUSB0 console.baud=115200   # serial console of the source (D76); open it in the admin page
 sudo tapkvm-server admin firewall status                    # on/off, which ports are open and why
 sudo tapkvm-server admin firewall on                        # also: off; asks you to press Enter to keep it (without a terminal: --yes)
@@ -90,7 +91,23 @@ sudo tapkvm-server admin config import tapkvm.conf         # stage them on this 
 sudo tapkvm-server pipeline         # the GStreamer command that runs now, or the command for each level while the server is stopped
 tapkvm-server edid --profile 1080p30   # the EDID written to the C790
 tapkvm-server fingerprint           # TLS certificate fingerprint
+tapkvm-server board                 # the board profile in use; `board list` shows all
+sudo tapkvm-server board set auto   # detect the board again; or a profile, for example raspberrypi/pi-3
 ```
+
+**The configuration file.** `/etc/tapkvm/config.toml` has the values that the server needs before its database opens. Only root can change it. A key that is not in the file has its default. Restart the server after a change: `sudo systemctl restart tapkvm-server`. A value from the admin page or from `admin config` comes before the value of this file.
+
+| Section | Keys (default) |
+|---|---|
+| `[server]` | `name` (the hostname), `bind` (`0.0.0.0`), `https_port` (443), `http_port` (80, 0 turns it off), `data_dir` (`/var/lib/tapkvm`), `max_viewers` (6), `device_token_days` (90), `web_session_hours` (12) |
+| `[video]` | `backend`, `device` and `encoder` (`auto`), `edid_profile`, `width`, `height` and `fps` (1920, 1080, 30, for a source that does not tell its mode), `keyframe_interval_s` (1), `zero_copy` (true), `gst_launch` (`gst-launch-1.0`) |
+| `[audio]` | `enabled` (true), `alsa_device` (`auto`), `bitrate` (96000) |
+| `[quality]` | `auto` (true), `pinned_level` (0), `budget_kbps` (16000) |
+| `[network]` | `manage_wifi` (true), `netd_socket`, `wifi_iface` (`wlan0`), `hotspot_ssid_prefix` (`TapKVM-Setup`), `offline_timeout_s` (120), `hotspot_retry_s` (300), `hotspot_password_file` |
+| `[logging]` | `filter` (`info`), `retention_days` (90), `max_rows` (100000), `audit_retention_days` (365) |
+| `[kvm]` | `keyboard_dev` (`/dev/hidg0`), `mouse_dev` (`/dev/hidg1`), `media_dir` (empty: `media` in the data folder) |
+| `[terminal]` | `allowed` (false), `users` (empty). Use `admin terminal` to change them (D113) |
+| `[board]` | `id` (`auto`). Use `board set` to change it (D154) |
 
 ## How TapKVM keeps the stream alive (what you will see in the log)
 
@@ -222,7 +239,7 @@ Settings → Integrations → **Home Assistant** (D43). Both parts are off until
 - Dashboard → **Start recording**, or System → Storage & backup → *Recordings* (where, sub-folder, optional time limit).
 - Files are Matroska (`.mkv`, H.264 + Opus, copied without re-encoding, plays in VLC, mpv, ffmpeg). Where the source has no sound, the sound track has silence (D230). A new file starts on every pipeline restart (resolution or quality change) and every 30 min. If nobody watches at the start, the first file waits up to 10 s for the best level.
 - **Not on a disk that wears without asking:** the system disk can be an SD card, eMMC or of unknown kind. Then a folder on it asks the admin to accept the wear risk first. TapKVM remembers the answer per folder until you reset it under Settings → Security → *Accepted risks* (D142). Use another drive, a network share or the RAM folder if you can. For a USB stick under `/media` or `/mnt`, mount it so that user `tapkvm` can write (e.g. `uid=tapkvm` for FAT/exFAT). The RAM folder is `/run/tapkvm-server/recordings` (max 100 MB unless a larger cap is accepted, lost at reboot). Recording stops when less than 200 MB are free (20 MB for the RAM folder).
-- Snapshots: **Snapshot (PNG)** in Live preview, **P** in the desktop client, or *More*, *Save snapshot* in the Android app.
+- Snapshots: **Snapshot (PNG)** in Live preview, **P** in the desktop client, or *More*, *Save snapshot* in the apps for phones and tablets.
 
 ## Backups and moving to a new SD card
 
@@ -439,6 +456,8 @@ The box keeps the client here and offers it on the next check of the client.
 - It tries a failed download again after an hour. It writes to the audit trail (`update.viewer_fetch`) only when the result changes.
 
 A client installed from a .deb or .rpm does not replace itself. For a release from GitHub, it puts the checked package in Downloads and shows the command to install it (`sudo apt install <file>`, or dnf). System → Maintenance → *Monitoring & client updates* lists what is published.
+
+**Phones and tablets:** the Android app gets its updates from GitHub only ([ANDROID.md](ANDROID.md)). The app for iPhone and iPad does not look for updates ([IOS.md](IOS.md)).
 
 ## Your own TLS certificate
 

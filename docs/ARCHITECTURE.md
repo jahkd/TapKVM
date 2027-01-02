@@ -30,8 +30,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
                 └────────────────────────────────────┬────────────────────────────────────────┘
                                                      │ Wi-Fi / LAN / VPN — WSS (pinned TLS)
                     ┌────────────────────────────────┼─────────────────────────────────┐
-             tapkvm-client (window)             Android app                          browser (admins)
-             egui · GPU or openh264 · opus      Compose · MediaCodec or openh264     WebCodecs preview
+             tapkvm-client (window)             Android app · iPhone and iPad app    browser (admins)
+             egui · GPU or openh264 · opus      Compose · SwiftUI, one Rust engine   WebCodecs preview
 ```
 
 ## Processes
@@ -58,6 +58,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `pipeline/` | Capture backend detection (`detect_backend`, docs/HARDWARE.md), the list of encoders, GStreamer command lines, ALSA card detection. The test encode is in `trial.rs`, the limit of an encoder in `limit.rs`, the rules for the second stream in `second.rs` |
 | `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
 | `hub.rs` | Broadcast to viewers, one channel and GOP cache for each stream, viewer registry, throughput sampling, simulated uplink |
+| `stream_report.rs` | The stream reports of viewers: the check of each one, and what is wrong with the stream (D262) |
+| `show_pipelines.rs` | `tapkvm-server pipeline`: the GStreamer commands of this machine |
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested, D17) |
 | `viewer_stream.rs` | Which stream a viewer gets, main or light, and when it goes back (pure logic) |
 | `audio.rs` | Audio supervisor (hot-detect of I2S wires, pause on input loss, D1) |
@@ -70,6 +72,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `auth.rs`, `totp.rs` | Passwords (argon2id), sessions, elevation, pairing, TOTP (D29/D30) |
 | `secretbox.rs`, `hwtrust/` | Secrets at rest (AES-256-GCM), the TPM that seals the device key, the hardware clock (D135) |
 | `risk.rs` | Risks that an admin may accept (D142) |
+| `restore_start.rs` | The first start after a restore or a rollback (D89, D108) |
+| `update_package.rs` | The record of apt or dnf after an update package (D224) |
 | `db/` | RAM SQLite, verified flushes, audit hash chain, data-dir lock (D31–D33) |
 | `backup_crypt.rs`, `restore_sync.rs` | Encrypted backups (D107). The merge of settings, accounts and later audit entries after a restore (D92, D108) |
 | `events.rs` | `tracing` → log stream → RAM DB |
@@ -167,20 +171,23 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 |---|---|
 | `net.rs` | `/api/info`, login, pairing, and `run_display` with reconnect/backoff |
 | `tls.rs` | Pinning verifier (TOFU) |
-| `decode.rs`, `decode/` | Video decoding: OpenH264, or the graphics chip in a process of its own (`worker.rs`, the same program with `video-decoder N`), the fallback. The ways to the chip: `vulkan_sys.rs` (Linux, Windows), `vaapi_sys.rs` with `slices.rs` (Linux), `d3d11_sys.rs` (Windows), `videotoolbox.rs` and `videotoolbox_sys.rs` (Mac) |
+| `decode.rs`, `decode/` | Video decoding: OpenH264, or the graphics chip in a process of its own (`worker.rs`, the same program with `video-decoder N`), the fallback. The ways to the chip: `vulkan_sys.rs` (Linux, Windows), `vaapi_sys.rs` with `slices.rs` (Linux), `v4l2.rs` with `v4l2_sys.rs` (ARM boards with Linux), `d3d11_sys.rs` (Windows), `videotoolbox.rs` and `videotoolbox_sys.rs` (Mac). `load.rs` measures how busy a decoder is, and `rows.rs` reads the rows of a picture |
 | `gui.rs` | egui app, the decoder thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
 | `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list. It also has the dialog boxes (preferences, a server's settings, connection details, questions) |
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Tests draw every screen without a display and read its text back. Fixtures put the app in known states. Debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
 | `gui/gui_sys.rs`, `gui/shots_sys.rs` | The only parts that need a real screen or sound device: the native window, the audio stream, the screenshot window (not counted in coverage, D142) |
 | `config.rs` | `~/.config/tapkvm/client.toml` (0600): saved servers with their profile, app preferences |
-| `kvm_input.rs`, `kvm_keys.rs` | egui input → `kvm_*` messages (absolute positions, relative movement). The key combinations of the Send keys menu, also used by the Android app |
+| `kvm_input.rs`, `kvm_keys.rs` | egui input → `kvm_*` messages (absolute positions, relative movement). The key combinations of the Send keys menu, also used by the apps for phones |
 | `pairing.rs` | Pairing links (`tapkvm://pair?…`) |
 | `gui/look.rs` | The look of the window (D182): colours, sizes, cards, the main button |
 | `gui/admin_page.rs` | The admin page of the box from this window (D185). It opens the page in the browser through a local proxy (`tapkvm-reach`). It also has the switch for the admin page over the internet |
-| `touch_theme.rs` | The colours of the desktop client and the Android app (android/DESIGN.md). Tests check their contrast |
+| `touch_theme.rs` | The colours of all apps (android/DESIGN.md). Tests check their contrast |
 | `local_time.rs` | The names of snapshots and recordings, in local time. The recorder is in `tapkvm-proto` |
 | `ogg.rs` | The Ogg/Opus files of `tapkvm-test-client record` (files + JSON summary). That is the stream client of the tests (`bin/tapkvm-test-client.rs`, feature `test-tools`, never released, D144) |
 | `discover.rs` | mDNS browse |
+| `touch.rs` | The fingers on a touchscreen as the mouse of the source (D239) |
+| `computer.rs` | What this computer is, for the details that a person shares with the box (D259) |
+| `wininstall.rs` | Windows: the version of the setup program in the list of apps (D219) |
 | `avsync.rs` | Audio slaved to the shown video pts (G7) |
 | `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
 | `auto_update.rs`, `update.rs`, `github_update.rs`, `mac_bundle.rs`, `package_update.rs` | Updates (G12, D170). `auto_update.rs` decides when to check and what to install without a question. `github_update.rs` gets a signed release from GitHub. `update.rs` gets a build from the box over the pinned connection, only after a click. `mac_bundle.rs` replaces a Mac app as a whole. `package_update.rs` is the root service of a .deb or .rpm, and the wish that a client gives it (D198) |
@@ -189,10 +196,10 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 **Other crates:**
 
-- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included. For the two apps: what a stream says about its pictures (`h264.rs`), and the way from the decoder to the colours of the screen (`yuv.rs`). Also the buffer between the network and the sound device (`audio_out.rs`, D134). The recorder of the apps (`record.rs`, D227) and the Matroska writer that the box uses too (`mkv.rs`).
-- `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the Android app and `cargo xtask bundle` use it.
-- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it. `restart.rs` is the countdown to a restart of the box, as both apps show it (D198). `video_queue.rs` is the queue between the stream and the video decoder in both apps (D215).
-- `tapkvm-mobile`: the engine of the apps for phones and tablets (D231). It has the connections, pairing, the saved boxes, decoding, sound, recording and updates.
+- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the apps for phones included. For all apps: what a stream says about its pictures (`h264.rs`), and the way from the decoder to the colours of the screen (`yuv.rs`). Also the buffer between the network and the sound device (`audio_out.rs`, D134). The recorder of the apps (`record.rs`, D227) and the Matroska writer that the box uses too (`mkv.rs`). `mouse.rs` has the unit of a mouse movement, and `report.rs` has the numbers of a stream report (D262).
+- `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the engine of the apps for phones and `cargo xtask bundle` use it.
+- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the apps for phones use it. `restart.rs` is the countdown to a restart of the box, as all apps show it (D198). `video_queue.rs` is the queue between the stream and the video decoder in all apps (D215). `device.rs` makes the name of a device with its short mark.
+- `tapkvm-mobile`: the engine of the apps for phones and tablets (D231). It has the connections, pairing, the saved boxes, decoding, sound, recording and updates. `calls.rs` has its calls for Swift, and `setup.rs` and `memory.rs` have the rules for the video hardware of phones (D244, D265).
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). `android/src/` connects them to `tapkvm-mobile` and has the calls of Android: video hardware and sound (docs/ANDROID.md).
 - `tapkvm-ios` (`ios/`): the app for iPhone and iPad (D231). The screens are SwiftUI (`ios/app/`). `ios/src/` has the C functions between Swift and `tapkvm-mobile` (docs/IOS.md).
 - `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge` and `firmware/tapkvm-hid-starter`. `update.rs` has the frames of a firmware update (D248).

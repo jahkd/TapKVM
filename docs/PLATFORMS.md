@@ -3,7 +3,9 @@
 Pick by device and operating system. `<v>` is the version of the part.
 
 - **The box (server):** the newest release with the tag `server-v…`.
-- **The clients (desktop and Android):** the newest release with the tag `client-v…`.
+- **The clients (computers and Android):** the newest release with the tag `client-v…`.
+
+- **iPhone and iPad:** no file. Build the app on a Mac (below).
 
 Both are on the [releases page](https://github.com/jahkd/TapKVM/releases). A
 box and its clients can have different versions. The release that GitHub marks
@@ -28,7 +30,7 @@ entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIO
 | Raspberry Pi 2 | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
 | Other ARM boards (Radxa, Orange Pi and more) | 64-bit Linux | ✅ `arm64` | ✅ `arm64` |
 | **PC or server with Linux** (Intel or AMD) | 64-bit (x86-64, x64) | ✅ `amd64` | ✅ `amd64` |
-| PC with Windows | x64 or ARM64 | ❌ | ✅ `.zip` |
+| PC with Windows | x64 or ARM64 | ❌ | ✅ setup program (`.exe`) or `.zip` |
 | Mac with Apple Silicon | macOS | ❌ | ✅ `.dmg` |
 | Phone or tablet | Android 13 or newer | ❌ | ✅ `.apk` |
 | Chromebook, or a PC with FydeOS | ChromeOS or FydeOS with Android apps (Android 13 or newer) | ❌ | ✅ `.apk` |
@@ -112,8 +114,8 @@ These files are in the client releases (`client-v…`).
 
 | Computer | Build folder (`dist/prod/bin/…`) | Release file |
 |---|---|---|
-| Windows x64 | `windows-x64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-x64.zip` |
-| Windows on ARM | `windows-arm64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-arm64.zip` |
+| Windows x64 | `windows-x64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-x64-setup.exe`, `tapkvm-client-<v>-windows-x64.zip` |
+| Windows on ARM | `windows-arm64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-arm64-setup.exe`, `tapkvm-client-<v>-windows-arm64.zip` |
 | Linux PC | `linux-x86_64` (`tapkvm-client`) | `tapkvm-client_<v>_amd64.deb`, `tapkvm-client-<v>-1.x86_64.rpm`, `tapkvm-client-<v>-linux-x86_64.tar.gz` |
 | **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-client`) | `tapkvm-client_<v>_arm64.deb`, `tapkvm-client-<v>-1.aarch64.rpm`, `tapkvm-client-<v>-linux-aarch64.tar.gz` |
 | **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-client`) | `tapkvm-client_<v>_armhf.deb`, `tapkvm-client-<v>-1.armv7hl.rpm`, `tapkvm-client-<v>-linux-armv7.tar.gz` |
@@ -121,6 +123,7 @@ These files are in the client releases (`client-v…`).
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
 | Android 13 and newer (phones and tablets) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, [ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
+| iPhone and iPad, iOS or iPadOS 18 and newer | not in `dist/`. `scripts/build-ios.sh` on a Mac makes it (D231, [IOS.md](https://github.com/jahkd/TapKVM/blob/main/docs/IOS.md)) | none: Apple lets only signed apps start |
 
 The Linux client needs glibc 2.35 or newer. Examples are Debian 12 (bookworm),
 Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 and newer versions of these. Older systems use `tapkvm-client-compat` (D153). There is no client for
@@ -142,7 +145,23 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 
 **What the Android app has:** picture, sound, remote keyboard and mouse, snapshots
 and recording. It also has macros and power actions, and a volume and a picture size
-for each box ([ANDROID.md](ANDROID.md)).
+for each box ([ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)).
+The app for iPhone and iPad has the same functions, except start after boot, kiosk mode
+and its own updates.
+
+## The keyboard and mouse adapter (firmware)
+
+These files are in the server releases (`server-v…`) and in the release "Latest". They
+have the version of the server. The
+[firmware guide](https://github.com/jahkd/TapKVM/blob/main/firmware/README.md) has the steps.
+
+| Board | Release file |
+|---|---|
+| Raspberry Pi Pico, Pico W, and other RP2040 boards with the pins of a Pico | `tapkvm-hid-bridge-<v>-pico.uf2` |
+| Raspberry Pi Pico 2, Pico 2 W | `tapkvm-hid-bridge-<v>-pico2.uf2` |
+| Arduino boards with USB on the main chip, ESP32-S2 and ESP32-S3 | `tapkvm-hid-bridge-<v>-arduino.ino`, a sketch for the Arduino IDE |
+
+A CH9329 module needs no firmware. `tapkvm-hid-bridge-<v>-licenses.txt` has the licences.
 
 ## What a Raspberry Pi 3B and up changes for the box
 

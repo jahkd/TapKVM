@@ -80,9 +80,9 @@
 - **Published on GitHub:** 1.8.0 as `v1.8.0` ("Latest"), `server-v1.8.0` and `client-v1.8.0`. The owner removed the older releases and tags. Those before 1.4.0 went in December 2026, 1.4.0 to 1.6.1 on 2027-01-01, and 1.7.0 to 1.7.3 on 2027-01-02. Their commits are in `main`. Their changes are in the section 1.8.0 of each changelog.
 
 **Verification so far:**
-- **2651 Rust tests** in 1.7.1 (1858 server, 394 client, 65 remote access, 201 engine of the phone apps, 1 Android library, 6 iOS library, 59 protocol, 9 keyboard-bridge protocol, 25 update packages, 33 tooling). The admin page has its own 224 tests in `portal/`. They replace part of the Rust tests of the old page. The Android app has 190 tests on the PC and 55 on Android 13 and 15. The iOS app has 69 tests for the simulator. These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of seven releases from 1.0.0 to 1.7.0, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
+- **2693 Rust tests** in 1.8.0 (1882 server, 404 client, 65 remote access, 209 engine of the phone apps, 1 Android library, 6 iOS library, 59 protocol, 9 keyboard-bridge protocol, 25 update packages, 33 tooling). The admin page has its own 261 tests in `portal/`, and 15 in a real browser. They replace part of the Rust tests of the old page. The Android app has 194 tests on the PC and 60 for Android 13 and 15. The iOS app has 72 tests for the simulator. These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of seven releases from 1.0.0 to 1.7.0, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
-- **Docker e2e suite 405/405** (2027-01-01 for 1.7.1). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
+- **Docker e2e suite 405/405** (2027-01-02 for 1.8.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
 - **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -95,7 +95,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode, full-speed USB fixed the disconnects).
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them.
 - **Since 1.0.10:** a DVR is the source (1280×1024@60, relative mouse). A Pi 3B with a desktop is a full-screen screen (`tapkvm-viewer-kiosk` up to 1.0.14, `tapkvm-client-kiosk` from 1.0.15).
-- **Not yet on the device:** mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
+- **Not yet on a box:** Home Assistant and real alert destinations. docs/TESTING.md §4 has the table of real devices.
 
 - **A box that moves (D192, D193), in 1.4.0:**
   - The apps find a box with a new address by its certificate, and save the address.
@@ -172,16 +172,16 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams on a Raspberry Pi:** the second stream (D217) is off there, because the encoder has no room for a second picture at 1080p30.
 
 ## Priorities (in order)
-0. **After 1.7.1:**
-   - The next step of each part of 1.7.1, 1.7.0, 1.6.1, 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
+0. **After 1.8.0:**
+   - The next step of each part of 1.8.0 and of the versions before it is in the lists above. Each one needs real hardware.
    - The update from 1.4.0 on the devices: a box at night, a desktop client and the phone.
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
    - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).
    - The video restarts with "not-negotiated" (D189). None occurred in the first 14 hours with 1.3.0. Look in the log again after some days.
    - The separate releases (D179, D190) reach the devices. On 2026-12-24 the box found its own server update on the admin page and installed it. On 2026-12-25 the Pi 3B screen and a Windows client had the client release 1.3.2. The server release 1.3.2 has the correction for the tunnel (D191). Install it on a box with the tunnel on, and make sure that the apps connect from the internet. <!-- history -->
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
-2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
-3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
+2. **Hand checks on the Pi:** the admin page on a phone and a PC.
+3. **The DVR as the source:** the HDMI modes that it sends, and the pattern-lock drag. It takes the relative mouse type (D254).
 4. **Visual check of the desktop GUI client** on Linux/macOS/Windows (`cargo run -p tapkvm-client`), including the certificate warning screens.
 5. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
 6. **The Android app (D157, D162, D166, docs/ANDROID.md):** part of each release. The dev build with samples is for local tests only (D181). The screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.

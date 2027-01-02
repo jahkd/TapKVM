@@ -475,7 +475,7 @@ sizes with it. For this test, a false measurement was in the database. After
 With the NVIDIA card hidden (`CUDA_VISIBLE_DEVICES=-1`), `nvh264enc` failed its
 test, and TapKVM used the AMD encoder.
 
-## Video decoding in the desktop client (1.6.1)
+## Video decoding in the desktop client
 
 Run with the Linux client on the same PC: Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
 Ubuntu 26.04, Mesa 26.2, NVIDIA driver 620.73. The streams came from the

@@ -8,7 +8,7 @@ You need no cloud service and no online account: the box serves everything itsel
 
 ## What it does
 
-- **See the screen from anywhere in your network.** Watch in the app for Windows, macOS, Linux and Android, or in a browser. The stream has up to 1080p at 30 frames a second on a Raspberry Pi. A PC with a fast graphics card sends 1080p or 1440p at 60, or 4K at 30. TapKVM tests each H.264 hardware encoder with a short video and uses the first one that works.
+- **See the screen from anywhere in your network.** Watch in the app for Windows, macOS, Linux, Android, iPhone and iPad, or in a browser. The stream has up to 1080p at 30 frames a second on a Raspberry Pi. A PC with a fast graphics card sends 1080p or 1440p at 60, or 4K at 30. TapKVM tests each H.264 hardware encoder with a short video and uses the first one that works.
 - **Several people can watch at the same time.** The quality adapts to the network. If the encoder has room for two streams, a slow or weak viewer gets a lighter one, and the others keep the full picture.
 - **Control the source as if you were there.** Use the keyboard, the mouse, touch or a gamepad. You can also send text in six keyboard layouts, macros and special keys.
 - **Repair a computer that does not start.** Push its power button through GPIO, start it with Wake-on-LAN, or open its serial console. A box with a USB device port can also show it a disk image as a USB drive.
@@ -27,7 +27,7 @@ You need no cloud service and no online account: the box serves everything itsel
 |---|---|
 | **The box** | A Raspberry Pi: Zero 2 W, 2, 3, 4, 5, 400 or 500. Or another board: [74 boards have a profile](docs/BOARDS.md). Or an x86-64 PC with Linux |
 | **An HDMI input** | A C790 (TC358743) board on the camera connector, a USB HDMI capture card, or the HDMI input that some RK3588 boards have |
-| **Keyboard and mouse for the source** | A USB data cable on a Zero 2 W. A Pi 4 also needs a USB-C power/data splitter, because its device port is the power port. [Some other boards](docs/BOARDS.md) also have a device port. The Pi 2, 3, 5, 400 and 500, and PCs, use a small adapter. It is a Raspberry Pi Pico or Pico 2, an Arduino Micro or a CH9329 |
+| **Keyboard and mouse for the source** | A USB data cable on a Zero 2 W. A Pi 4 also needs a USB-C power/data splitter, because its device port is the power port. [Some other boards](docs/BOARDS.md) also have a device port. The Pi 2, 3, 5, 400 and 500, and PCs, use a small adapter. It is a Raspberry Pi Pico or Pico 2, an Arduino Micro or a CH9329. The W models of the Pico work too |
 | **Power and storage** | The power supply for your board, and a microSD card of 8 GB or more for a Raspberry Pi. A Pi 3 and a Zero 2 W need 5 V and 2.5 A, and a Pi 5 needs 5 V and 5 A |
 | **For sound with a C790** | Four wires from the C790 to the pins of the Pi |
 
@@ -87,7 +87,7 @@ Linux systems with a glibc older than 2.35, for example Rocky Linux 9, use the `
 
 The apps can use the video hardware of your device to decode the picture, and software takes over after a fault. *Video decoding* in the settings of each app selects it.
 
-The desktop app can also start full screen at login, for a TV or a wall screen. More: [docs/CLIENT.md](docs/CLIENT.md) and [docs/ANDROID.md](docs/ANDROID.md).
+The desktop app can also start full screen at login, for a TV or a wall screen. More: [docs/CLIENT.md](docs/CLIENT.md), [docs/ANDROID.md](docs/ANDROID.md) and [docs/IOS.md](docs/IOS.md).
 
 The server and the apps also have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. A box and its apps can have different versions.
 
@@ -108,7 +108,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Set up a box | [docs/SETUP.md](docs/SETUP.md) · wires: [docs/WIRING.md](docs/WIRING.md) |
 | Select hardware | [docs/HARDWARE.md](docs/HARDWARE.md) · [docs/BOARDS.md](docs/BOARDS.md) · [docs/PLATFORMS.md](docs/PLATFORMS.md) |
 | Use the admin page | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
-| Use the apps | [docs/CLIENT.md](docs/CLIENT.md) · [docs/ANDROID.md](docs/ANDROID.md) |
+| Use the apps | computers: [docs/CLIENT.md](docs/CLIENT.md) · Android: [docs/ANDROID.md](docs/ANDROID.md) · iPhone and iPad: [docs/IOS.md](docs/IOS.md) |
 | Reach the box over the internet | [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) |
 | Operate it, use the command line, find a fault | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Examine its security | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) · evidence for a SOC 2 auditor: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) · the audit: [docs/EXTERNAL-AUDIT.md](docs/EXTERNAL-AUDIT.md) |
@@ -117,7 +117,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D276) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D276) · how the work went: [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Know who makes it | [docs/MAINTAINER.md](docs/MAINTAINER.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
@@ -127,6 +127,8 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 Each release passes these checks ([docs/TESTING.md](docs/TESTING.md)):
 
 - More than 2600 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
+- More than 250 tests of the admin page, and a run through each of its pages in a real browser.
+- The tests of the Android app, and of the iPhone and iPad app in the simulator.
 - An end-to-end suite of about 400 checks against a real server in containers.
 - The unit tests, the package and the full installer in nine container images of six Linux distributions. The upgrade from the last release runs on all of them except Arch Linux.
 - Twelve fuzz targets for the code that reads data from the network or from files.

@@ -40,7 +40,7 @@ set-top box, a PC, a game console). The box sends the picture and sound over
 your network to these places:
 
 - the **TapKVM app** (the client) on Windows, macOS and Linux, also full screen on a Raspberry Pi 3B or newer with a desktop
-- the **Android app** ([ANDROID.md](ANDROID.md))
+- the **app for phones and tablets**: Android ([ANDROID.md](ANDROID.md)), iPhone and iPad ([IOS.md](IOS.md))
 - the **Live preview** on the admin page (all modern browsers, also on phones)
 - **Home Assistant** and phone video players, if you turn that on (§10).
 
@@ -48,7 +48,7 @@ The box can also act as a **USB mouse and keyboard** for the device that it
 watches. Then you can operate that device remotely: open its menus, type its
 password, draw its unlock pattern (§7).
 
-Viewers share an encoded stream, so more viewers do not make the box work
+Viewers share an encoded stream, so more viewers hardly make the box work
 harder. The quality adapts to what your Wi-Fi can carry.
 
 ## 2. Addresses and the first sign-in
@@ -296,7 +296,6 @@ There are these methods:
 - The **TapKVM app for Android** (Android 13 or newer). Install
   `tapkvm-android-<version>.apk` from the release. Then select *Scan code* and
   scan the QR code of the admin page (§6). See [ANDROID.md](ANDROID.md).
-  The app for iPhone and iPad has the same functions. You build it on a Mac: [IOS.md](IOS.md).
   The app decodes the video in software. To use the video hardware of the
   phone, set *Video decoding* in the *More* menu of the viewer to *Hardware*.
   If the picture is then wrong or late, select *Software*.
@@ -305,13 +304,23 @@ There are these methods:
   Movies/TapKVM.
   At the first start, a page shows the permissions of Android with the reason for
   each. *Settings*, *Permissions* shows them later.
+- The **TapKVM app for iPhone and iPad** (iOS 18 or newer). You build it on a Mac, because
+  Apple lets only signed apps start: [IOS.md](IOS.md). It has the same functions. It uses the
+  video hardware by itself, and its snapshots and recordings go to Photos.
 - **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
 - **Any RTSP player** (VLC, for example) on your home network or VPN. Turn on
   the camera stream (§10), and give the player its own Home Assistant login.
 - The **Live preview** in the browser of the phone (Chrome/Safari).
 
 ### Several people at once
-All viewers get the same stream. With *Automatic* quality (§8), the box starts
+All viewers get the same stream. If the encoder has room for a second one, a slow or
+weak viewer gets a lighter stream (*Second stream*, §8).
+
+At most 6 can watch at the same time. Apps and browser previews count together. To change
+this, set *Viewers at the same time* (1 to 100) in *Settings → Video & audio*. All viewers
+share the *Uplink budget*, so increase it too.
+
+With *Automatic* quality (§8), the box starts
 at the best quality. If the Wi-Fi cannot carry all viewers, it goes down to
 720p. When people leave, it goes up again.
 
@@ -321,7 +330,7 @@ at the best quality. If the Wi-Fi cannot carry all viewers, it goes down to
 name (e.g. `living-room-tv`), then click *Add client*. While you type, the
 user name shows under the field. It has letters, digits and `. _ -`, and other
 characters become `-`. TapKVM creates a viewer account and shows these items:
-- a **6-digit pairing code** and a **QR code**, valid for 10 minutes. Enter the code in the app instead of a password. In the Android app, scan the QR code. For a box that the app saved already, select *Sign in* and type the 6 digits.
+- a **6-digit pairing code** and a **QR code**, valid for 10 minutes. Enter the code in the app instead of a password. In the apps for phones and tablets, scan the QR code. For a box that the app saved already, select *Sign in* and type the 6 digits.
 - a **pairing link** with *Copy*. In the desktop app, paste it under *Add by address*.
 - the generated password, if you prefer it (it shows only one time).
 
@@ -483,8 +492,8 @@ an empty number field means the default, which shows greyed in the field.
 
 **Screenshots:** *Snapshot (PNG)* under the live picture on the admin page,
 or *Snapshot* in the desktop app (**P**). The app saves it to your Pictures
-folder, or to the *Snapshots folder* set in the preferences. In the Android app, it
-is *More*, *Save snapshot*.
+folder, or to the *Snapshots folder* set in the preferences. In the apps for phones and
+tablets, it is *More*, *Save snapshot*.
 
 **Serial console** (*Settings → Remote control → Serial console*). For devices
 that have a serial port, this page shows their text console (boot messages,
@@ -1246,7 +1255,8 @@ Storage & backup → Backups*. You can get to the disk images for virtual media.
 
 *Logs & audit → Events*: what the box did (input lost/locked, quality changes,
 Wi-Fi, errors). Filter by level, search, tick *live* to follow, or use
-*Download full log*.
+*Download full log*. *Older* and *Newer* below the list go through the entries.
+*Diagnostics bundle* makes a file for a fault report.
 
 *Audit trail*: who did what, when, and from which address. It records
 sign-ins (also failed ones), changes, elevations, control sessions and pairing.
@@ -1265,6 +1275,7 @@ integrity*). *Access review (CSV)* lists every account and sign-in with its righ
 | macOS (app) | Open `TapKVM-<version>-macos-apple-silicon.dmg`, drag TapKVM to Applications | The app downloads the newer .dmg and shows the last step (below). The app is not notarised, so for the first start, right-click the app and select Open |
 | Linux app without packages | `tapkvm-client-<version>-linux-<arch>.tar.gz` (x86_64, aarch64, armv7): unpack and run `tapkvm-client`. To keep it, copy it to `~/.local/bin` | The app installs new versions automatically (below) |
 | Android (app) | Open `tapkvm-android-<version>.apk` on the phone ([ANDROID.md](ANDROID.md)) | The app installs new versions automatically (below) |
+| iPhone, iPad (app) | Build it on a Mac and start it from Xcode ([IOS.md](IOS.md)) | Build the newer version the same way |
 | Docker (server, test pattern only) | `docker compose -f docker/compose.server.yml up -d` (docs/DOCKER.md) | Build the image again and run `up -d` again |
 
 Every update keeps the settings and the database. The notes of each release
@@ -1305,6 +1316,8 @@ The Android app looks one time a day. *Settings → Updates* has *Install update
 automatically* (on by default) and *Check for updates*. The first time, Android
 asks you to allow the installation.
 
+The app for iPhone and iPad does not look for updates.
+
 ## 19. Problems and solutions
 
 | You see | Try |
@@ -1316,6 +1329,8 @@ asks you to allow the installation.
 | *Unsupported mode* | Set the source to 1080p or 720p (§8) |
 | The picture in the app is wrong, or the app says that the hardware video decoder failed | Set *Video decoding* in the preferences to *Software*. Update the graphics driver of the computer |
 | Picture stutters | Check the signal in *Dashboard → Network*. Move the box or the router. Decrease the *Uplink budget*. Use fewer viewers at the same time |
+| The app says *server full* | The box is at its viewer limit. Increase *Viewers at the same time* in *Settings → Video & audio*, or close an app that nobody uses |
+| The phone finds no boxes | On Android 17, allow *Nearby devices*. On an iPhone or iPad, turn on *Local Network* for TapKVM in the iOS settings. The phone must be on the network of the box |
 | *No audio* | The audio wires are not connected (C790), or the source sends no sound |
 | App says the certificate changed | This is normal after a reinstall, a restored backup or a new certificate. Compare the new fingerprint with the dashboard, then *Accept new certificate* |
 | Cannot reach the admin page | Same network? Try the IP address instead of `.local`. If the Wi-Fi changed, look for the *TapKVM-Setup-…* hotspot (§12) |

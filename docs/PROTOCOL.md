@@ -4,6 +4,7 @@ This is everything a new client (iOS, Android, another desktop app) needs.
 The reference implementations are:
 - `crates/tapkvm-client/src/net.rs` (Rust)
 - `portal/src/lib/stream.ts` (browser, WebCodecs)
+- `crates/tapkvm-mobile` (the engine of the apps for Android, iPhone and iPad)
 
 The wire types live in `crates/tapkvm-proto`.
 

@@ -2,6 +2,8 @@
 
 *Written 2026-12-11 from a review in three parts (code organisation and board support, then security, controls, tests and publishing, then the admin page). Update it in the same commit as the work: tick items, add findings.*
 
+The work of these stages is done, except the checks on a device that have the mark ☐. This document now shows how the work went. The current state and the next work are in [HANDOVER.md](HANDOVER.md).
+
 ## How the work is organised: two stages (owner, 2026-12-11)
 
 **Stage A: Development.** All parts are *written* in this stage: code, design, unit tests, end-to-end test scripts, docs. Each change must compile, pass lint and pass the fast unit tests (`cargo fmt`, `cargo clippy`, `cargo test`: about a minute). The reason: no work can continue on code that does not build. These are **not** done for each change: the Docker end-to-end suite, the installer container matrix, coverage runs, browser walk-throughs, work on a device. The tests for them are written now and run in Stage B (◐ = written, Stage B checks it).

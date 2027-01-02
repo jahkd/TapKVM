@@ -3,7 +3,7 @@
 TapKVM shows an HDMI source over the network and controls it (KVM over IP). There are two products, and each has its own version:
 
 - **Server (the box):** `tapkvm-server`, Rust, Linux only. It captures and encodes through `gst-launch-1.0`, and has the accounts, the database in RAM, the admin page and the API. `tapkvm-server netd` is the root helper.
-- **Clients:** `tapkvm-client` (a window program for Windows, macOS and Linux) the Android app, and the app for iPhone and iPad. The tests use `tapkvm-test-client`.
+- **Clients:** `tapkvm-client` (a window program for Windows, macOS and Linux), the Android app, and the app for iPhone and iPad. The tests use `tapkvm-test-client`.
 
 At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Open the other documents only when the task needs them.
 

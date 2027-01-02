@@ -104,7 +104,7 @@ Then deploy a **development** build to the device:
 
 ## B6 — Apps
 
-**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-reach -p tapkvm-mobile`, and `scripts/build-android.sh --lint`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
+**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-reach -p tapkvm-mobile`, and `scripts/build-android.sh --lint`. On a Mac, `scripts/build-ios.sh --test`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
 
 **Hands-on:**
 - [ ] Desktop app, first connection: the warning for the self-signed certificate shows the fingerprint. *Reject* connects nothing. *Accept* remembers it. A changed certificate gives the warning again.
@@ -138,9 +138,14 @@ Then deploy a **development** build to the device:
 - [ ] iPhone and iPad: pair with the QR code, watch, take control and type. Sound plays, and a call pauses it (D231).
 - [ ] iPhone and iPad: a snapshot and a recording are in Photos. The recording plays from the start, with sound (D231).
 - [ ] iPhone and iPad: without *Local Network*, the list of boxes says so (D231).
+- [ ] iPhone and iPad: a default box opens in full screen without control when the app starts (D232).
+- [ ] iPhone and iPad: go to another app and come back. Control ends, and the stream opens again (D231).
+- [ ] iPhone and iPad: select each value of *Video decoding*. *Statistics* shows the decoder in use (D231).
+- [ ] iPad with a real mouse and keyboard, relative mouse type: a click on the picture captures the mouse. Ctrl+Alt+M frees it, and Ctrl+Alt+R ends control (D274).
+- [ ] Limit of viewers: set *Viewers at the same time* to 1 and open two apps. The second one says *server full* (D266).
 - [ ] Remote access on (Settings → Network): with the phone on mobile data, a paired box plays through the tunnel (D159).
   On another network, the pairing link adds the box to the desktop client. The address alone does not (D176).
-- [ ] Admin page over the internet (D185): off by default. When it is on, an administrator opens the page from the Android app and the desktop client on another network.
+- [ ] Admin page over the internet (D185): off by default. When it is on, an administrator opens the page from a phone app and the desktop client on another network.
   The box asks for the code or the password first. `sudo tapkvm-server admin tunnel page-off` ends the open page and locks the function.
 - [ ] Updates (D170, D171): a desktop client and an Android app built from this code with a lower version find the newer release and install it.
   A client from a .deb, an .rpm or the Mac disk image puts the checked file in Downloads and shows the last step.

@@ -1,6 +1,6 @@
 # Remote access over the internet (D159)
 
-The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from anywhere through a Cloudflare tunnel. The connection of the apps is encrypted end to end. Their TLS runs inside the tunnel and ends on the box, pinned to the certificate of the box. Cloudflare carries only ciphertext. The admin page stays on the private network, unless you turn on [the admin page over the internet](#the-admin-page-over-the-internet-d185).
+The apps (Windows, macOS, Linux, the Pi kiosk, Android, iPhone and iPad) can reach the box from anywhere through a Cloudflare tunnel. The connection of the apps is encrypted end to end. Their TLS runs inside the tunnel and ends on the box, pinned to the certificate of the box. Cloudflare carries only ciphertext. The admin page stays on the private network, unless you turn on [the admin page over the internet](#the-admin-page-over-the-internet-d185).
 
 The apps try the private address of the box first. If the box does not answer within 2 seconds, the apps check that the tunnel reaches the box. For this, the pinned certificate of the box must answer through the tunnel within 8 seconds. The apps do not use a tunnel that is down or that fails this check. While the apps use the tunnel, they check the private address again in the background. When it answers two times in a row, they go back to it.
 
@@ -10,21 +10,21 @@ An app learns the hostname of the tunnel from the box itself, on the private net
 
 To add a box that is not on your network, use its pairing code. While remote access is on, the pairing link has the hostname, a code for one use and the certificate fingerprint. On the admin page, open *Clients & users*, then *Add a client* (or *Pairing code* of a user):
 
-- On Android: scan the QR code.
+- On Android, iPhone and iPad: scan the QR code.
 - On Windows, macOS and Linux: click *Copy* at the pairing link, then paste the link under *Add by address*.
 
 The code is valid for 10 minutes. The hostname alone does not add a box, because the app cannot check the certificate then.
 
 For a box that the app already has, you can also type the hostname. It goes in the *Internet address* field of the box:
 
-- On Android: *Edit* on the card of the box.
+- On Android, iPhone and iPad: *Edit* in the menu of the box.
 - On Windows, macOS and Linux: *Settings…* of the box in the server list, the Server page. While you watch, use File → Server settings.
 
 The field is optional, and a box without an internet address works on the private network as before.
 
 The apps keep the internet address private and do not show it again after you save it. An empty field keeps the saved value. On Windows, macOS and Linux, *Remove* deletes it when you save. A wrong name does no harm, because the app accepts only the pinned certificate of the box through it.
 
-**Status:** done on the box: the tunnel listener, cloudflared and the *Remote access* section of the admin page. Done in the apps too: Windows, macOS, Linux, the Pi kiosk and Android. It is tested end to end with a stand-in for Cloudflare, and on a Pi Zero W over a real Cloudflare tunnel.
+**Status:** done on the box: the tunnel listener, cloudflared and the *Remote access* section of the admin page. Done in the apps too: Windows, macOS, Linux, the Pi kiosk, Android, iPhone and iPad. It is tested end to end with a stand-in for Cloudflare, and on a Pi Zero W over a real Cloudflare tunnel.
 
 ## Set up the tunnel in Cloudflare
 
@@ -47,14 +47,14 @@ An administrator can open the full admin page of the box away from home, from a 
 **Turn it on.** This is off by default, and it is for the whole box. Remote access must be on. Only an account with the right to manage security can change it:
 
 - On the admin page: Settings → Network → *Remote access* → *Admin page over the internet*.
-- On Android: *Admin page* in the menu of the box.
+- On Android, iPhone and iPad: *Admin page* in the menu of the box.
 - On Windows, macOS and Linux: *Admin page over the internet…* in the ⋯ menu of the box, or in the *File* menu while you watch it.
 
 The box asks for the authenticator code of the account, or for the password if the account has no authenticator.
 
 **Open the page.**
 
-- On Android: *Admin page* in the menu of the box, then *Open admin page*. The page opens in the app.
+- On Android, iPhone and iPad: *Admin page* in the menu of the box, then *Open admin page*. The page opens in the app.
 - On Windows, macOS and Linux: *Open the admin page* in the ⋯ menu of the box, or in the *File* menu while you watch it. The page opens in your browser. It works while the TapKVM program runs.
 
 On the network of the box, the page opens immediately. Away from it, the box first asks for the code or the password. After that, the page has all its functions, also the terminal and the files. Use an authenticator on each administrator account.
