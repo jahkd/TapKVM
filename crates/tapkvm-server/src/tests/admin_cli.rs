@@ -297,6 +297,7 @@ async fn send(sock: &std::path::Path, c: Ctl) -> anyhow::Result<Value> {
 /// access), and the commands that need the live server work, audited.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_command_line_talks_to_the_running_server() {
+    let _turn = super::POWER_BUTTON.lock().await;
     let n = live_netd("ctl-live");
     let (app, _rx, dir) = test_app_netd("ctl-live", &n);
     let sock = crate::testtmp::dir("ctl").join("c.sock");

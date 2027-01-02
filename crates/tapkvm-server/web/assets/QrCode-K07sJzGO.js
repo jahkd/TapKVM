@@ -1,0 +1,1 @@
+import{Fn as e,Mn as t,Rn as n,Yn as r,jn as i}from"./app-DEhXe30d.js";var a={class:`qr`},o=[`src`,`alt`],s=n({__name:`QrCode`,props:{svg:{},label:{}},setup(n){let s=i(()=>`data:image/svg+xml,${encodeURIComponent(n.svg)}`);return(i,c)=>(r(),e(`div`,a,[t(`img`,{src:s.value,alt:n.label},null,8,o)]))}});export{s as t};

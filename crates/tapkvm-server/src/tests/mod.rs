@@ -372,3 +372,7 @@ pub async fn eventually(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     }
     panic!("timed out after {secs}s waiting for: {what}");
 }
+
+/// Only one button press at a time is right for a box, and all tests are one program: the tests
+/// that press a button take turns.
+pub(crate) static POWER_BUTTON: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- **The admin page installs the newest Pico firmware from GitHub (D275).** *System → Maintenance → Pico firmware* shows the version on the board, the one of TapKVM and the newest one. It installs a version, or installs the same one again. It works for the Pico, the Pico 2 and their W models. TapKVM checks the signature, the chip and the version before it sends the file. `admin kvm firmware --github` does the same.
 - **The list of video encoders shows the name of each graphics chip (D269).** Before, it showed only numbers for a chip without an encoder. A Radeon that can only decode says so, and no longer asks you to install a package.
 - **The dashboard shows the state of the other pages (D273).** New cards: security checks, network protection, system health, keyboard and mouse, updates, backup, jobs, alerts, and the last changes. Each account sees only the cards of its permissions.
 - **Long lists of the admin page have pages (D272).** Examples are the log, the audit trail, files, accounts, devices, sessions, packages, backups, recordings, alerts and banned addresses. Short lists look as before. Folders and recordings also come from the server one page at a time, and the recordings no longer stop at 200.

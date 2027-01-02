@@ -42,7 +42,7 @@ it('each table has pages, or a reason why it stays short', () => {
   let paged = 0
   for (const [f, text] of Object.entries(files)) {
     for (const m of text.matchAll(/<tr v-for="[^"]+? in ([^"]+)"/g)) {
-      const list = `${f.replace('../', '')}: ${m[1]}`
+      const list = `${f.slice('../'.length)}: ${m[1]}`
       if (/^(?:\w+\.)?(?:pages|\w+Pages)\.rows$/.test(m[1]!)) paged++
       else if (SERVER.includes(list) && text.includes('useServerPages(')) paged++
       else if (SHORT[list]) used.add(list)

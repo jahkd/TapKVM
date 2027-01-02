@@ -21,7 +21,7 @@ pub(crate) enum Report {
     /// Store another line speed in a CH9329.
     Speed(u32, Sender<Result<SpeedChange, String>>),
     /// The firmware of a Pico (D248).
-    Firmware(Job, Sender<Result<Programs, String>>),
+    Firmware(Job, Image, Sender<Result<Programs, String>>),
     /// Which other kind of adapter or speed answers on this port?
     Find(Sender<Option<(Adapter, u32)>>),
     /// "Are you there?" for a serial adapter. The answer (what it is, and
@@ -206,8 +206,8 @@ pub(crate) fn writer(
             let _ = reply.send(set_speed(&mut serial, &out, baud));
             continue;
         }
-        if let Report::Firmware(job, reply) = r {
-            let _ = reply.send(firmware_job(&mut serial, &out, job, &percent));
+        if let Report::Firmware(job, image, reply) = r {
+            let _ = reply.send(firmware_job(&mut serial, &out, job, image, &percent));
             continue;
         }
         if paused_until.is_some_and(|t| Instant::now() < t) {
@@ -268,7 +268,13 @@ fn find_adapter(slot: &mut Option<(Output, SerialPort)>, out: &Output) -> Option
 }
 
 /// Speak with a Pico about its firmware (D248).
-fn firmware_job(slot: &mut Option<(Output, SerialPort)>, out: &Output, job: Job, percent: &AtomicU8) -> Result<Programs, String> {
+fn firmware_job(
+    slot: &mut Option<(Output, SerialPort)>,
+    out: &Output,
+    job: Job,
+    image: Image,
+    percent: &AtomicU8,
+) -> Result<Programs, String> {
     let Output::Serial { adapter: Adapter::Bridge, port, .. } = out else {
         return Err("only a Pico with the TapKVM HID bridge has firmware to update".into());
     };
@@ -278,6 +284,7 @@ fn firmware_job(slot: &mut Option<(Output, SerialPort)>, out: &Output, job: Job,
     let r = match job {
         Job::Check => talk.programs(),
         Job::Update => talk.update(percent),
+        Job::Newest => talk.update_to(image.as_deref().unwrap_or_default(), percent),
         Job::Bootsel => talk.bootsel(Path::new("/sys/bus/usb/devices")),
     };
     if r.is_err() {

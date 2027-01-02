@@ -213,7 +213,7 @@ TapKVM does not install drivers. Without a good driver, the client decodes in so
 | Maker | Chips | VA-API driver on Linux |
 |---|---|---|
 | Intel Core and Core Ultra | 6th generation (Skylake) and all later ones: HD, UHD, Iris and Iris Xe graphics | `intel-media-driver` (Debian and Ubuntu: `intel-media-va-driver`) |
-| Intel Atom, Celeron, Pentium and N series, for example in mini PCs and thin clients | Apollo Lake (J3455, N4200), Gemini Lake (J4105, N4100, J5005), Jasper Lake (N5105, N6005), Elkhart Lake (J6412), Alder Lake-N (N95, N100, N305), Twin Lake (N150) | the same |
+| Intel Atom, Celeron, Pentium and N series, for example in mini PCs and thin clients | Apollo Lake (J3455, N4200), Goldmont Plus (J4105, N4100, J5005), Jasper Lake (N5105, N6005), Elkhart Lake (J6412), Alder Lake-N (N95, N100, N305), Twin Lake (N150) | the same |
 | Intel Arc | all | the same |
 | AMD processors with graphics | Carrizo, Bristol Ridge and Stoney Ridge (A and E series). All Ryzen, Athlon and Ryzen Embedded with graphics, from Raven Ridge (2200G, V1000) to Ryzen AI. Steam Deck | Mesa (Debian and Ubuntu: `mesa-va-drivers`) |
 | AMD Radeon cards | RX 400, RX 500, Vega, Radeon VII, and RX 5000 to RX 9000 | the same |
@@ -226,7 +226,7 @@ TapKVM does not install drivers. Without a good driver, the client decodes in so
 | Intel Core | 6th (Skylake), 7th, 8th, 9th, 10th (Comet Lake and Ice Lake), 11th (Tiger Lake and Rocket Lake), 12th, 13th, 14th | Source |
 | Intel Core Ultra | Series 1 (Meteor Lake), Series 2 (Lunar Lake), Series 3 (Panther Lake), Nova Lake | Source |
 | Intel Core Ultra | Series 2 for desktops and large laptops (Arrow Lake) | Expected |
-| Intel small chips | Apollo Lake, Gemini Lake, Jasper Lake, Elkhart Lake, Alder Lake-N | Source |
+| Intel small chips | Apollo Lake, Goldmont Plus, Jasper Lake, Elkhart Lake, Alder Lake-N | Source |
 | Intel small chips | Twin Lake, the successor of Alder Lake-N | Expected |
 | Intel Arc | A series (Alchemist), B series (Battlemage) | Source |
 | AMD processors with graphics | Carrizo, Stoney Ridge, and Ryzen with graphics of the series 2000 to 9000, Ryzen AI 300 and 400, Ryzen AI Max, Steam Deck | Source |

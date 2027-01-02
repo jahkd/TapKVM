@@ -25,6 +25,7 @@ async fn power(ws: &mut Ws, action: &str) -> (bool, String) {
 /// audited like the admin page.
 #[tokio::test]
 async fn power_control_from_an_app() {
+    let _turn = super::POWER_BUTTON.lock().await;
     let (app, _rx) = test_app();
     let addr = serve(app.clone()).await;
     let mut ws = authed(addr, &admin_device(&app, "tablet").await).await;

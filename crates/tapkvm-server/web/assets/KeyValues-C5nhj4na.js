@@ -1,0 +1,1 @@
+import{An as e,Fn as t,Mn as n,Rn as r,Yn as i,Zn as a,_r as o,jn as s}from"./app-DEhXe30d.js";var c={class:`kv`},l=r({__name:`KeyValues`,props:{rows:{}},setup(r){let l=s(()=>r.rows.filter(([,e])=>e!=null&&e!==``&&e!==!1));return(r,s)=>(i(),t(`dl`,c,[(i(!0),t(e,null,a(l.value,([r,a])=>(i(),t(e,{key:r},[n(`dt`,null,o(r),1),n(`dd`,null,o(a),1)],64))),128))]))}});export{l as t};

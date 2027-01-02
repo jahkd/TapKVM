@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/TerminalDialog-pC-vVH1w.js","assets/app-DEhXe30d.js","assets/app-DUC2Fzul.css","assets/TerminalDialog-BrP-ENHg.css"])))=>i.map(i=>d[i]);
+import{o}from"./app-DEhXe30d.js";import{_ as n,t}from"./index-CmdjlRUY.js";async function r(r=`terminal`,{run:i=``,as:a=``}={}){let{token:e}=await o(`/api/${r}/token`),{default:s}=await t(async()=>{let{default:o}=await import(`./TerminalDialog-pC-vVH1w.js`);return{default:o}},__vite__mapDeps([0,1,2,3]));await n(s,{kind:r,token:e,run:i,as:a}).catch(()=>{})}export{r as t};

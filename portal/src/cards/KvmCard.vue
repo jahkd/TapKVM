@@ -8,6 +8,7 @@ import { confirmDialog, toast } from '@/lib/dialogs'
 import { NUMBER } from '@/lib/field'
 import { guard } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
+import { PICO_UPDATE, usePico } from '@/lib/pico'
 import { capabilityNote, fmtDur } from '@/lib/pure.js'
 import { can } from '@/lib/session'
 
@@ -84,21 +85,10 @@ const test = guard(async () => {
 /** Only for what is saved: the box speaks with the adapter of its settings. */
 const saved = computed(() => r.value?.adapter === form.adapter && r.value?.serial_port === form.serial_port)
 const firmware = computed(() => now.value?.firmware)
-const working = shallowRef('')
-const percent = shallowRef<number | null>(null)
-async function firmwareJob(action: 'check' | 'update' | 'bootsel') {
-  working.value = action
-  const poll = action === 'update' ? window.setInterval(async () => { try { percent.value = (await api('/api/kvm', BACKGROUND)).firmware?.percent ?? percent.value } catch { /* the next one */ } }, 1000) : 0
-  try { toast((await post('/api/kvm/firmware', { action })).note) } finally {
-    clearInterval(poll)
-    working.value = ''
-    percent.value = null
-    now.value = await api('/api/kvm')
-  }
-}
+const { working, percent, run: firmwareJob } = usePico(async () => { now.value = await api('/api/kvm') })
 const check = guard(() => firmwareJob('check'))
 const update = guard(async () => {
-  if (await confirmDialog(`TapKVM sends firmware ${firmware.value?.packaged} over the serial wires. The keyboard and mouse stop for about half a minute. The Pico stays plugged into the source, and keeps its old firmware if something goes wrong.`, { title: 'Update the Pico?', action: 'Update' })) await firmwareJob('update')
+  if (await confirmDialog(`TapKVM sends firmware ${firmware.value?.packaged} over the serial wires. ${PICO_UPDATE}`, { title: 'Update the Pico?', action: 'Update' })) await firmwareJob('update')
 })
 const drive = guard(async () => {
   if (await confirmDialog('Do this only to copy a .uf2 file by hand. First plug the USB cable of the Pico into a USB port of this TapKVM board. The serial wires stay connected. A Pico in the source stays as it is.', { title: 'Open the USB drive of the Pico?', action: 'Open the drive' })) await firmwareJob('bootsel')

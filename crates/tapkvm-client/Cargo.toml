@@ -43,10 +43,7 @@ gpu-video = { version = "0.5.0", default-features = false, optional = true }
 
 # The video decoder of Windows, for graphics drivers without Vulkan Video. The same version as in cpal.
 [target.'cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
-windows = { version = "0.62.2", optional = true, features = [
-  "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
-  "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader",
-] }
+windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
 
 # The local time in the names of files.
 [target.'cfg(unix)'.dependencies]

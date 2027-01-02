@@ -1,8 +1,8 @@
 //! New firmware for a Pico over the serial line, and its way to the USB drive (DECISIONS.md D248).
 //! The protocol is in `tapkvm_hid_proto::update`, the other side in `firmware/`.
 //!
-//! The firmware is only the one that this program carries: nothing here takes a file, a path or an
-//! address. The starter program on the Pico checks the signature, the chip and the version again.
+//! The firmware is the one that this program carries, or the one of the newest release at GitHub
+//! after its checks (`firmware_github.rs`, D275). A person gives no file, path or address. The starter program on the Pico checks the signature, the chip and the version again.
 //!
 //! The writer thread runs this, because it owns the port: no report gets between two frames.
 
@@ -40,9 +40,14 @@ pub enum Job {
     Check,
     /// Install the packaged firmware.
     Update,
+    /// Install the firmware of the newest release at GitHub (D275).
+    Newest,
     /// Open the USB drive of a Pico that is in a USB port of this board.
     Bootsel,
 }
+
+/// Checked firmware for [`Job::Newest`].
+pub type Image = Option<std::sync::Arc<[u8]>>;
 
 /// What the Pico says about its programs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,10 +207,20 @@ impl<'a, P: Read + Write> Talk<'a, P> {
         self.install(here, h, image, percent)
     }
 
+    /// Install this firmware. `firmware_github.rs` checked its signature, and the Pico does too.
+    pub fn update_to(&mut self, image: &[u8], percent: &AtomicU8) -> Result<Programs, String> {
+        percent.store(0, Ordering::Relaxed);
+        let here = self.first_answer()?;
+        let h = Header::read(image)
+            .filter(|h| h.chip == here.chip && h.len == image.len())
+            .ok_or("This firmware is not for the chip of this board, so TapKVM changed nothing.")?;
+        self.install(here, h, image, percent)
+    }
+
     fn install(&mut self, here: Here, h: Header, image: &[u8], percent: &AtomicU8) -> Result<Programs, String> {
         if h.version < here.version {
             return Err(format!(
-                "The Pico has the newer firmware {}, and this TapKVM has {}, so nothing was changed. Update TapKVM first.",
+                "The Pico has the newer firmware {}, and this one is {}, so nothing was changed.",
                 text(here.version),
                 text(h.version)
             ));

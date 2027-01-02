@@ -672,6 +672,9 @@ enum KvmCmd {
     Firmware {
         #[arg(long)]
         update: bool,
+        /// Download the firmware of the newest release at GitHub, check it, and install it.
+        #[arg(long, conflicts_with_all = ["update", "bootsel"])]
+        github: bool,
         /// Open the USB drive of a Pico that is plugged into a USB port of this board.
         #[arg(long, conflicts_with = "update")]
         bootsel: bool,
@@ -886,10 +889,11 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Kvm { cmd } => match cmd {
             KvmCmd::Status => Ctl::Kvm { test: false },
             KvmCmd::Test => Ctl::Kvm { test: true },
-            KvmCmd::Firmware { update, bootsel } => Ctl::KvmFirmware {
-                action: match (update, bootsel) {
-                    (true, _) => Job::Update,
-                    (_, true) => Job::Bootsel,
+            KvmCmd::Firmware { update, github, bootsel } => Ctl::KvmFirmware {
+                action: match (update, github, bootsel) {
+                    (true, ..) => Job::Update,
+                    (_, true, _) => Job::Newest,
+                    (.., true) => Job::Bootsel,
                     _ => Job::Check,
                 },
             },

@@ -1,1 +1,0 @@
-import{An as e,Jn as t,Ln as n,Pn as r,jn as i}from"./app-BRk7Oad3.js";var a={class:`qr`},o=[`src`,`alt`],s=n({__name:`QrCode`,props:{svg:{},label:{}},setup(n){let s=e(()=>`data:image/svg+xml,${encodeURIComponent(n.svg)}`);return(e,c)=>(t(),r(`div`,a,[i(`img`,{src:s.value,alt:n.label},null,8,o)]))}});export{s as t};

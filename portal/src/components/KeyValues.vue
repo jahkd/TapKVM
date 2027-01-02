@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 const { rows } = defineProps<{ rows: [string, unknown][] }>()
-const shown = computed(() => rows.filter(([, v]) => v !== undefined && v !== null && v !== ''))
+const shown = computed(() => rows.filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== false))
 </script>
 
 <template>

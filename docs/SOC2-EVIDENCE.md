@@ -250,6 +250,7 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin kvm macro-set x /dev/null` | `kvm.macro_save` |
 | `admin kvm macro-rm x` | `kvm.macro_delete` |
 | `admin kvm firmware --update` | `kvm.firmware_update` |
+| `admin kvm firmware --github` | `kvm.firmware_update` |
 | `admin kvm firmware --bootsel` | `kvm.firmware_bootsel` |
 | `admin kvm media-insert x.iso` | `kvm.media_insert` |
 | `admin kvm media-eject` | `kvm.media_eject` |

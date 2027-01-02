@@ -452,6 +452,7 @@ async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
 /// elevation, pins are driven only through the root helper, all audited.
 #[tokio::test]
 async fn power_control_goes_through_the_helper_with_permission_and_audit() {
+    let _turn = super::POWER_BUTTON.lock().await;
     let n = FakeNetd::start("power", |r| match r["cmd"].as_str() {
         Some("gpio_read") => crate::netctl::NetdResponse::ok(json!({ "active": true })),
         _ => crate::netctl::NetdResponse::ok(json!({})),
@@ -763,6 +764,7 @@ async fn turning_the_gadget_on_needs_a_probed_usb_controller() {
 /// in, until someone who may change the wiring confirms them. Wake-on-LAN needs no pin.
 #[tokio::test]
 async fn power_pins_wait_for_a_confirmation_on_another_board() {
+    let _turn = super::POWER_BUTTON.lock().await;
     use crate::power::{Action, Settings, act, led};
     let n = FakeNetd::start("power-moved", |_| crate::netctl::NetdResponse::ok(json!({ "active": true })));
     let (app, _rx, _dir) = test_app_netd("power-moved", &n);
@@ -1008,10 +1010,28 @@ async fn the_firmware_of_a_pico_over_the_api() {
     rig.app.kvm.take(&rig.app, 1, "admin", "192.0.2.7").unwrap();
     let r = h.post(path, json!({ "action": "update" })).await;
     assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("Release control first"), "{:?}", r.json);
+    let r = h.post(path, json!({ "action": "newest" })).await;
+    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("Release control first"), "{:?}", r.json);
     rig.app.kvm.release(&rig.app, None, "test");
+
+    // D275: the Pico says which board it is, and only then the download starts. A download that
+    // fails its checks sends nothing. Each attempt is in the trail with its version.
+    let fails = async |board: &str| {
+        assert_eq!(board, "Pico");
+        Err("SHA256SUMS is not signed".to_string())
+    };
+    assert!(crate::kvm::firmware_from(&rig.app, "admin", "192.0.2.7", fails).await.unwrap_err().contains("not signed"));
+    let wrong = async |_: &str| Ok(crate::kvm::firmware_github::Ready { version: "9.9.9".into(), image: vec![0; 300] });
+    assert!(crate::kvm::firmware_from(&rig.app, "admin", "192.0.2.7", wrong).await.unwrap_err().contains("changed nothing"));
+    // No repository is set: a clear message, and no request goes out.
+    rig.app.db.set_setting("update.github_repo", "off").unwrap();
+    let r = h.post(path, json!({ "action": "newest" })).await;
+    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("No GitHub repository"), "{:?}", r.json);
+
     let log = rig.app.db.audit_list(50, None, "").unwrap();
     let mine: Vec<_> = log.iter().filter(|e| e.action == "kvm.firmware_update").collect();
-    assert!(mine.len() == 2 && mine.iter().all(|e| e.result != "ok"), "both refusals are in the trail");
+    assert!(mine.len() == 6 && mine.iter().all(|e| e.result != "ok"), "each refusal is in the trail: {mine:?}");
+    assert_eq!(mine.iter().filter(|e| e.target == "9.9.9 from GitHub").count(), 1);
 }
 
 /// One-way and two-way wiring as the page and the command line see them (D201):

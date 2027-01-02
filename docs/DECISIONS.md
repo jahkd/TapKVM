@@ -4265,3 +4265,16 @@ With the relative mouse type, the pointer of an iPad stopped at the edge of the 
 | How the app asks for the lock | a new first view controller. **an answer in the class of the one from SwiftUI** | No change in the views | SwiftUI has no setting for it |
 | When | with control. **after a click on the picture, and only with a real keyboard** | As on Android (D236) | Without a keyboard, a person cannot get the mouse back |
 | iPadOS refuses the lock | an error. **the pointer moves as before** | Works in a small window | iPadOS locks it only for an app that fills the screen |
+
+## D275 — The firmware of a Pico from the newest release (2027-01-02)
+
+TapKVM could install only the firmware that its own package has (D248). A person with a new firmware release had to update the server first. A damaged installation had no *Reinstall*.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the file comes from | an upload. an address. **the newest release in the repository of the server updates** | One setting for both | Each free field is a way for a wrong file |
+| Who selects the file | a list of boards. **the Pico says which chip it has** | No wrong choice. A W model takes the same file | The chip is in the answer of the Pico (D248) |
+| What TapKVM checks | only the checksum. **the signed list, the chip, the version, and the signature of the firmware** | A wrong file never goes to the Pico | The Pico checks the signature too, but only after the transfer |
+| An older version | allow it with a question. **refuse it** | As before | The starter program refuses it in any case |
+| When | by itself at night. **only after a click and a confirmation** | The keyboard does not stop by surprise | The source sees it go away for a moment |
+| Who downloads | the root helper. **the server itself, as for the client downloads** | No new right for the root helper | The file goes only to the serial port |

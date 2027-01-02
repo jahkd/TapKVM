@@ -46,7 +46,7 @@ pub fn this_target() -> &'static str {
 #[cfg(unix)]
 /// The version of a server release's tag: "server-v1.4.0" -> "1.4.0", and of a
 /// joint one: "v1.3.0" -> "1.3.0". Empty for a client release's tag.
-fn server_version(tag: &str) -> &str {
+pub(crate) fn server_version(tag: &str) -> &str {
     tapkvm_pkg::release::tag_version(tag, Part::Server).or_else(|| tag.strip_prefix('v')).unwrap_or("")
 }
 
@@ -96,6 +96,8 @@ pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value 
         "notes_url": release["html_url"],
         "package": asset.as_ref().map(|a| json!({ "name": a.0, "size": a.2 })),
         "installable": newer && asset.is_some(),
+        // D275: the firmware files for a Pico in the same release.
+        "firmware": crate::kvm::firmware_github::files(release, repo, latest),
         // D163: the release that runs, installed again from its own package.
         "reinstallable": !latest.is_empty() && latest == running && asset.is_some(),
     })

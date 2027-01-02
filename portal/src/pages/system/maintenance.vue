@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, shallowRef, useTemplateRef, watch } from 'vue'
+import PicoFirmwareCard from '@/cards/PicoFirmwareCard.vue'
 import HintText from '@/components/HintText.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import PageForm from '@/components/PageForm.vue'
@@ -217,6 +218,7 @@ const reboot = guard(async () => {
       </div>
       <details class="mt-3"><summary class="small">Installer log of the last update</summary><div id="upd-log" class="upd-log">{{ log }}</div></details>
     </div>
+    <PicoFirmwareCard :github="gh" @looked="update.load()" />
     <div class="card" data-section="power">
       <h2>Diagnostics &amp; power</h2>
       <div class="row"><button id="diag-download" class="btn" type="button" @click="diagnostics">Download diagnostics</button></div>

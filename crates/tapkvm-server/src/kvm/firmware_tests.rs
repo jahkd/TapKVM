@@ -280,3 +280,27 @@ fn bootsel_needs_the_value_from_this_boards_usb_port() {
         std::fs::remove_dir_all(&usb).unwrap();
     }
 }
+
+/// D275: firmware that came from a release. The Pico of these tests is a Pico 1.
+#[test]
+fn firmware_from_a_release_goes_in_only_for_this_chip_and_never_an_older_one() {
+    let (h, release) = image(CHIP_RP2040).unwrap();
+    let mut newer = release.to_vec();
+    newer[..BODY].copy_from_slice(&Header { version: version_number("99.1.0").unwrap(), ..h }.write());
+    let go = |pico: &mut Pico, image: &[u8]| {
+        let p = AtomicU8::new(0);
+        Talk::new(&mut Line::new(|k, d: &[u8]| pico.take(k, d)), some).update_to(image, &p)
+    };
+    let mut pico = Pico::new("1.0.0");
+    assert_eq!(go(&mut pico, &newer).unwrap().version.as_deref(), Some("99.1.0"));
+    assert!(pico.got == newer, "each byte arrived");
+    // The same version again: a reinstall.
+    assert_eq!(go(&mut pico, &newer).unwrap().version.as_deref(), Some("99.1.0"));
+    // Older, for the other chip, cut off, nothing: only questions went out.
+    for bad in [release, image(CHIP_RP2350).unwrap().1, &newer[..newer.len() - 1], &[][..]] {
+        pico.log.clear();
+        let e = go(&mut pico, bad).unwrap_err();
+        assert!(e.contains("nothing was changed") || e.contains("changed nothing"), "{e}");
+        assert_eq!(pico.log, [T_ASK]);
+    }
+}

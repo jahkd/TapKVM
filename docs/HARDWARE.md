@@ -55,7 +55,7 @@ select it with `[video] encoder = "vulkan"`. With GStreamer 1.28 on an RTX
 | AMD cards | RX 400, RX 500, Vega, and RX 5000 to RX 9000 | VA-API | Mesa |
 | AMD processors with graphics | Carrizo to Stoney Ridge, all Ryzen and Athlon with graphics, Ryzen Embedded, Ryzen AI | VA-API | Mesa |
 | Intel processors | 6th generation (Skylake) and later | VA-API, else Quick Sync | `intel-media-driver` |
-| Intel Atom, Celeron, Pentium and N series | Apollo Lake, Gemini Lake (J4105), Jasper Lake (N5105), Elkhart Lake, Alder Lake-N (N100), Twin Lake | VA-API | `intel-media-driver` |
+| Intel Atom, Celeron, Pentium and N series | Apollo Lake, Goldmont Plus (J4105), Jasper Lake (N5105), Elkhart Lake, Alder Lake-N (N100), Twin Lake | VA-API | `intel-media-driver` |
 | Intel Arc | all | VA-API, else Quick Sync | `intel-media-driver` |
 
 - **Decode only:** the Radeon RX 6300, RX 6400, RX 6500 XT, PRO W6300, W6400 and W6500M have no encoder. The GeForce GT 1030 has none either.

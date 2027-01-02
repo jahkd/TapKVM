@@ -198,7 +198,7 @@ the sidebar when you open one:
 | Section | Sub-pages |
 |---|---|
 | **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console). Also *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes). Each account with the admin page has *Security* with its own authenticator and signed-in sessions. The other cards need the permission to see settings. |
-| **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (USB drives, network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) · *Restarts* · *Health* · *Hardware* · *Jobs* · *Automations* |
+| **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (USB drives, network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, Pico firmware, diagnostics) · *Restarts* · *Health* · *Hardware* · *Jobs* · *Automations* |
 | **Security checks** | *SOC 2* · *Checks* · *Lynis* · *Fail2ban* |
 
 Where this guide says *Settings → Remote control* and the like, look on the
@@ -420,6 +420,7 @@ keyboard and mouse, the card shows *ready*.
   the wires.
 - *Firmware of the Pico* shows its version. *Update* installs the version of
   this box over the wires, and nobody touches the Pico ([firmware](../firmware/README.md#update-from-tapkvm)).
+  *System → Maintenance → Pico firmware* gets the newest version from GitHub, or installs the same version again.
 - The same kind of note shows on *Video quality* (no capture device or
   encoder) and *Audio* (no sound card).
 - TapKVM looks again each time the page opens. Thus it finds a device that you

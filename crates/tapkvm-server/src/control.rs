@@ -641,7 +641,11 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::KvmFirmware { action } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
-            tokio::task::block_in_place(|| crate::kvm::firmware_job_now(a, action, &actor(), "")).map_err(|e| anyhow::anyhow!(e))?
+            match action {
+                crate::kvm::firmware::Job::Newest => crate::kvm::firmware_newest(a, &actor(), "").await,
+                _ => tokio::task::block_in_place(|| crate::kvm::firmware_job_now(a, action, &actor(), "")),
+            }
+            .map_err(|e| anyhow::anyhow!(e))?
         }
         Ctl::Kvm { test } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
@@ -1224,6 +1228,7 @@ mod peer_tests {
             Ctl::KvmMacroRm { name: "x".into() },
             Ctl::KvmFirmware { action: crate::kvm::firmware::Job::Check },
             Ctl::KvmFirmware { action: crate::kvm::firmware::Job::Update },
+            Ctl::KvmFirmware { action: crate::kvm::firmware::Job::Newest },
             Ctl::Power { action: Some("press".into()) },
             Ctl::Power { action: Some("confirm_pins".into()) },
             Ctl::SettingSet { key: "quality.auto".into(), value: "0".into() },

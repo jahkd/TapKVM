@@ -60,6 +60,7 @@ impl MouseMode {
 pub mod adapter;
 pub(crate) mod devices;
 pub mod firmware;
+pub mod firmware_github;
 mod keyboard;
 pub mod layout;
 pub mod media;
@@ -68,7 +69,7 @@ pub mod typing;
 
 pub use adapter::{Adapter, Shape};
 pub(crate) use devices::*;
-use firmware::{Job, Programs, Talk};
+use firmware::{Image, Job, Programs, Talk};
 pub(crate) use keyboard::*;
 pub(crate) use mouse::*;
 
@@ -396,7 +397,7 @@ impl Kvm {
         if res.is_err() {
             *self.pico.lock().unwrap() = None; // the next one that answers can be another Pico
         } else if matches!(asked, Output::Serial { adapter: Adapter::Bridge, .. }) && self.pico.lock().unwrap().is_none() {
-            let programs = self.ask_firmware(app, Job::Check).ok();
+            let programs = self.ask_firmware(app, Job::Check, None).ok();
             *self.pico.lock().unwrap() = Some(programs);
         }
         // Another port was chosen in the meantime: this says nothing about it.
@@ -443,7 +444,7 @@ impl Kvm {
 
     /// Speak with a Pico about its firmware (D248). Refused while somebody has control, and nobody
     /// gets control before it ends. Blocks for up to a minute or two.
-    pub fn firmware(&self, app: &App, job: Job) -> Result<Programs, String> {
+    pub fn firmware(&self, app: &App, job: Job, image: Image) -> Result<Programs, String> {
         let s = KvmSettings::load(app);
         if s.adapter != Adapter::Bridge {
             return Err("Only the TapKVM HID bridge on a Pico has firmware that TapKVM can update. Select it and save first.".into());
@@ -465,7 +466,7 @@ impl Kvm {
         self.percent.store(0, Ordering::Relaxed);
         self.broadcast(app);
         self.refresh_output(app);
-        let r = self.ask_firmware(app, job);
+        let r = self.ask_firmware(app, job, image);
         if job != Job::Bootsel {
             *self.pico.lock().unwrap() = r.as_ref().ok().cloned().map(Some);
         }
@@ -474,10 +475,10 @@ impl Kvm {
         r
     }
 
-    fn ask_firmware(&self, app: &App, job: Job) -> Result<Programs, String> {
+    fn ask_firmware(&self, app: &App, job: Job, image: Image) -> Result<Programs, String> {
         let (tx, rx) = channel();
         match self.sender(app) {
-            Some(w) if w.send(Report::Firmware(job, tx)).is_ok() => {
+            Some(w) if w.send(Report::Firmware(job, image, tx)).is_ok() => {
                 // The writer always answers: each step of the conversation has its own limit.
                 rx.recv().unwrap_or_else(|_| Err("the keyboard/mouse writer stopped".into()))
             }
@@ -491,7 +492,7 @@ impl Kvm {
         let known = pico.is_some();
         let on = pico.flatten().map(|p| firmware_answer(Job::Check, &p));
         let job = *self.firmware.lock().unwrap();
-        let percent = (job == Some(Job::Update)).then(|| self.percent.load(Ordering::Relaxed));
+        let percent = matches!(job, Some(Job::Update | Job::Newest)).then(|| self.percent.load(Ordering::Relaxed));
         serde_json::json!({ "packaged": firmware::packaged(), "busy": job.is_some(), "percent": percent, "asked": known, "pico": on })
     }
 
@@ -956,14 +957,53 @@ pub async fn run(app: Arc<App>) {
 /// Run a [`Job`] to its end and write the audit entry, also when the browser that asked goes away.
 pub async fn firmware_job(app: &Arc<App>, job: Job, user: &str, ip: &str) -> Result<serde_json::Value, String> {
     let (app, user, ip) = (app.clone(), user.to_string(), ip.to_string());
+    if job == Job::Newest {
+        return tokio::spawn(async move { firmware_newest(&app, &user, &ip).await }).await.unwrap_or_else(|e| Err(e.to_string()));
+    }
     tokio::task::spawn_blocking(move || firmware_job_now(&app, job, &user, &ip)).await.unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// Download the firmware of the newest release at GitHub for the Pico that is there, check it, and
+/// install it (D275). The Pico says first which board it is, so nobody selects a file.
+pub async fn firmware_newest(app: &App, user: &str, ip: &str) -> Result<serde_json::Value, String> {
+    let repo = crate::api::github_repo(app);
+    let work = app.cfg.server.data_dir.join(format!(".firmware-{:016x}", rand::random::<u64>()));
+    let r =
+        firmware_from(app, user, ip, async |board: &str| firmware_github::fetch(&repo, board, &work).await.map_err(|e| format!("{e:#}")))
+            .await;
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+/// [`firmware_newest`] with the download as a part that a test can give.
+pub(crate) async fn firmware_from(
+    app: &App,
+    user: &str,
+    ip: &str,
+    fetch: impl AsyncFnOnce(&str) -> Result<firmware_github::Ready, String>,
+) -> Result<serde_json::Value, String> {
+    let mut target = "the newest at GitHub".to_string();
+    let r = async {
+        let here = tokio::task::block_in_place(|| app.kvm.firmware(app, Job::Check, None))?;
+        let ready = fetch(here.board).await?;
+        target = format!("{} from GitHub", ready.version);
+        tokio::task::block_in_place(|| app.kvm.firmware(app, Job::Newest, Some(ready.image.into())))
+    }
+    .await;
+    crate::api::audit(app, user, ip, "kvm.firmware_update", &target, r.as_ref().err().map_or("ok", String::as_str));
+    match &r {
+        Ok(p) => tracing::info!("firmware {target} is on the {} now", p.board),
+        Err(e) => warn!("firmware of the Pico, {target}: {e}"),
+    }
+    r.map(|p| firmware_answer(Job::Newest, &p))
 }
 
 /// The same for a thread that may wait.
 pub fn firmware_job_now(app: &App, job: Job, user: &str, ip: &str) -> Result<serde_json::Value, String> {
-    let r = app.kvm.firmware(app, job);
+    let r = app.kvm.firmware(app, job, None);
     let entry = match job {
-        Job::Check => None,
+        // The newest one has its own way: `firmware_newest`.
+        Job::Check | Job::Newest => None,
         Job::Update => Some(("kvm.firmware_update", firmware::packaged())),
         Job::Bootsel => Some(("kvm.firmware_bootsel", String::new())),
     };
@@ -976,14 +1016,18 @@ pub fn firmware_job_now(app: &App, job: Job, user: &str, ip: &str) -> Result<ser
 fn firmware_answer(job: Job, p: &Programs) -> serde_json::Value {
     let packaged = firmware::packaged();
     let version = p.version.as_deref();
+    let key = crate::update::version_key;
+    // A Pico can have firmware of a newer release: then there is nothing to update here.
+    let current = version.is_some_and(|v| key(v) >= key(&packaged));
     let note = match (job, version) {
         (Job::Bootsel, _) => format!("The USB drive of the {} opens on this board now.", p.board),
-        (Job::Update, _) => format!("The {} now runs firmware {packaged}.", p.board),
+        (Job::Update | Job::Newest, _) => format!("The {} now runs firmware {}.", p.board, version.unwrap_or(&packaged)),
         (Job::Check, Some(v)) if v == packaged => format!("The {} has firmware {v}. This is the newest one that TapKVM has.", p.board),
+        (Job::Check, Some(v)) if current => format!("The {} has firmware {v}. This is newer than the {packaged} that TapKVM has.", p.board),
         (Job::Check, Some(v)) => format!("The {} has firmware {v}. TapKVM has {packaged}.", p.board),
         (Job::Check, None) => format!("The {} has no firmware that it can run. Update it.", p.board),
     };
-    serde_json::json!({ "board": p.board, "version": version, "packaged": packaged, "current": version == Some(&packaged), "note": note })
+    serde_json::json!({ "board": p.board, "version": version, "packaged": packaged, "current": current, "note": note })
 }
 
 /// The state for a connection without the remote-control permission.

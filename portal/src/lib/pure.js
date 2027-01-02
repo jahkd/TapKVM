@@ -905,6 +905,22 @@ export function ghButtons(last, busy) {
   return { install: !busy && !!last?.installable, reinstall: !busy && !last?.installable && !!last?.reinstallable };
 }
 
+// D275: the firmware that the card offers for a connected Pico, from GitHub and from TapKVM
+// itself: "Install", "Reinstall" for the same version, or null. Never an older one, which the
+// Pico refuses, and nothing for a board that did not say which firmware it has.
+export function picoOffer(pico, packaged, last) {
+  const key = (v) => String(v).split(".").map(Number);
+  const offer = (v) => {
+    if (!pico || !v) return null;
+    if (!pico.version) return "Install";
+    const [a, b] = [key(v), key(pico.version)];
+    const at = a.findIndex((n, i) => n !== b[i]);
+    return at < 0 ? "Reinstall" : a[at] > b[at] ? "Install" : null;
+  };
+  const file = { "Pico": "pico", "Pico 2": "pico2" }[pico?.board];
+  return { newest: offer(last?.firmware?.[file] && last.latest), packaged: offer(packaged) };
+}
+
 // D224: does apt or dnf know the version that runs? After an update package, TapKVM
 // installs the package of that version too.
 export function packageRecord(p, running) {

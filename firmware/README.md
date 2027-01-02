@@ -38,6 +38,15 @@ serial wires, and the Pico stays in the USB port of the source.
 
 The command line does the same: `sudo tapkvm-server admin kvm firmware --update`.
 
+To get the newest firmware from GitHub, or to install the same version again (D275):
+
+1. Open *System → Maintenance → Pico firmware*.
+2. Select *Check now*. The card shows the version on the board, the one of TapKVM, and the newest one.
+3. Select *Install* or *Reinstall*. TapKVM takes the file for the connected board and checks its signature.
+
+On the command line, use `sudo tapkvm-server admin kvm firmware --github`. The card also has links to the
+files for the first installation with the button.
+
 - A power cut does no harm: the old firmware stays until the new one is checked.
 - The Pico runs only firmware with the signature of a TapKVM release, and it refuses an older version.
 - Firmware from before 1.7.1 needs the button one more time.
