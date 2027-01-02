@@ -54,10 +54,10 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | iPhone and iPad app | `ios/`, docs/IOS.md. Both phone apps: `crates/tapkvm-mobile` |
 | Installer | `scripts/setup-pi.sh` with the steps in `scripts/install/` and `scripts/preflight/`. It asks the binary (`board env`, `os env`) |
 | Tools for a device | `scripts/device/`. `scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh` and `encoder-test.sh` start them |
-| A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
+| A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, `release-here.sh`, `update-device.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D275). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D276). Search for the D-number in the code |
 
 ## Commands
 

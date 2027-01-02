@@ -9,10 +9,11 @@
 #       wait for the builds of the tags, with a line for each job. Exit status: 0 all is good,
 #       1 a job failed, 3 only the macOS build is missing because GitHub gave it no runner,
 #       4 only the macOS build is missing and it really failed
-#   scripts/release-github.sh check-draft server|client|joint [--accept-files]
+#   scripts/release-github.sh check-draft server|client|joint [--accept-files] [--built-here]
 #       download the draft and check it: checksums, signatures, versions, commit, the same set
 #       of files as the previous release, the notes, and the build provenance of each file that
-#       GitHub built. --accept-files: added and missing files are correct in this release
+#       GitHub built. --accept-files: added and missing files are correct in this release.
+#       --built-here: this PC built the files, so they have no build provenance
 #   scripts/release-github.sh secrets server|client|full|joint [--mac <user>@<host>]
 #       is each secret and login of this release there? It shows no value
 #
@@ -26,6 +27,17 @@
 #       only if the macOS build of GitHub ended without a disk image: put the client release
 #       together from the files of that build and the disk image of a Mac
 #       (scripts/release-macos.sh), sign it and make the draft
+#
+# For a release that this PC builds (scripts/release-here.sh does these steps):
+#   scripts/release-github.sh take-files client|full
+#       wait for the setup programs for Windows and the Android app of the tag, download them,
+#       and stop the builds of the tags. Nothing else of them is used
+#   scripts/release-github.sh stop-build server|client
+#       stop the build of a tag, and wait for its end. Its last job can then make no draft
+#   scripts/release-github.sh make-draft server --here FOLDER
+#   scripts/release-github.sh make-draft client --here FOLDER DISK-IMAGE
+#       make the draft from the release folder of this PC. For the client, the disk image and the
+#       files of take-files go in too, with a signed list of their own
 #
 # "scripts/release.sh publish" makes a draft public. No command here deletes or replaces something.
 set -euo pipefail
@@ -268,6 +280,96 @@ check_provenance() { # DIR KIND VERSION
   [ "$skipped" = 0 ] || echo "provenance: $skipped client files have no build provenance, because a Mac made the disk image of client-v$3. The two signed lists give the proof"
 }
 
+# The last steps of a client release folder: the second signed list, and the checks.
+complete_client() { # DIR VERSION TAG
+  (cd "$1" && sha256 -- *.zip *-setup.exe "TapKVM-$2-macos-apple-silicon.dmg" "tapkvm-android-$2.apk" > SHA256SUMS-desktop)
+  cargo xtask sign "$1/SHA256SUMS-desktop" --key "$(release_key)" >/dev/null
+  cmd_verify "$1"
+  manifest_is "$1" client "$2" "$3"
+}
+new_draft() { # PART VERSION DIR
+  local pre=() tag="$1-v$2"
+  case "$2" in *-*) pre=(--prerelease) ;; esac
+  PART=$1; say "draft $tag"
+  gh release create "$tag" -R "$R" --draft --latest=false --verify-tag ${pre[@]+"${pre[@]}"} --title "$(title) $2" --notes-file "$3/RELEASE-NOTES.md" "$3"/*
+}
+# release-macos.sh writes this record: the disk image is of this version and commit.
+need_disk_image() { # DISK-IMAGE VERSION TAG
+  local want="TapKVM-$2-macos-apple-silicon.dmg"
+  [ "${1##*/}" = "$want" ] || die "the disk image must have the name $want"
+  [ "$(cat "$1.record" 2>/dev/null)" = "$(tag_commit "$3") $(sha256 "$1" | cut -d' ' -f1)" ] \
+    || die "$1 is not the disk image that scripts/release-macos.sh made from $3"
+}
+
+# --- a release that this PC builds -----------------------------------------------------------
+# Stops the build of tag $1 at GitHub, and waits for its end: its last job makes a draft.
+stop_build() {
+  local line id status i
+  for ((i = 0; i < 120; i++)); do
+    line=$(run_of "$1") || { sleep "$POLL"; continue; }
+    [ -n "$line" ] || return 0
+    read -r id status _ <<<"$line"
+    [ "$status" != completed ] || { echo "$(now) the build of $1 at GitHub is at its end"; return 0; }
+    [ "$i" -gt 0 ] || gh run cancel "$id" -R "$R" >/dev/null
+    sleep "$POLL"
+  done
+  die "the build of $1 at GitHub does not stop: gh run cancel $id -R $R"
+}
+cmd_take_files() {
+  local v tag dir end name word what open bad files
+  case "${1:-}" in client|full) ;; *) die "say client or full: a server release needs no file that only GitHub makes" ;; esac
+  v=$(scripts/lib/version.sh client); tag="client-v$v"; dir="$RELEASE_CACHE/client-$v-github"
+  [ ! -e "$dir" ] || die "$dir exists already"
+  tag_is_pushed "$tag" || die "the tag $tag at GitHub is on another commit than here"
+  [ "$1" = client ] || stop_build "server-v$(scripts/lib/version.sh server)"
+  end=$((SECONDS + 21600))
+  while :; do
+    [ "$SECONDS" -lt "$end" ] || die "GitHub did not make the files of $tag in 6 hours"
+    RUN="" JOBS=""; build_state client "$v" 2>/dev/null || { sleep "$POLL"; continue; }
+    open=0 bad=""
+    for what in '^windows-setup .*x64\)$' '^windows-setup .*arm64\)$' '^android$'; do
+      word=$(awk -F'\t' -v n="$what" '$1 ~ n { print $2 }' <<<"$JOBS"); name=$(awk -F'\t' -v n="$what" '$1 ~ n { print $1 }' <<<"$JOBS")
+      case "$word" in ok) ;; ""|runs) open=1 ;; *) bad="$bad${bad:+, }$name" ;; esac
+    done
+    [ -z "$bad" ] || die "$tag, build $RUN: failed: $bad. Read the log (gh run view $RUN -R $R), then run the jobs again: gh run rerun $RUN -R $R --failed"
+    [ "$open" = 1 ] || break
+    sleep "$POLL"
+  done
+  echo "$(now) the files are ready in build $RUN"
+  stop_build "$tag"
+  files=(windows-setup-x64 windows-setup-arm64 android)
+  for name in "${files[@]}"; do gh run download "$RUN" -R "$R" -n "$name" -D "$WORK/in/$name" || die "build $RUN has no files $name"; done
+  mkdir "$WORK/files"
+  cp "$WORK/in/windows-setup-x64/tapkvm-client-$v-windows-x64-setup.exe" "$WORK/in/windows-setup-arm64/tapkvm-client-$v-windows-arm64-setup.exe" "$WORK/in/android/tapkvm-android-$v.apk" "$WORK/files/" \
+    || die "build $RUN does not have all files of $v"
+  mkdir -p "$RELEASE_CACHE"; mv "$WORK/files" "$dir"
+  echo "files of GitHub: $dir"
+}
+make_draft_here() { # server|client FOLDER [DISK-IMAGE]
+  local p=$1 folder=${2:-} dmg=${3:-} v tag d files
+  [ -d "$folder" ] || die "there is no release folder '$folder': scripts/release.sh build $p"
+  need_key
+  v=$(scripts/lib/version.sh "$p"); tag="$p-v$v"; files="$RELEASE_CACHE/client-$v-github"
+  ! release_exists "$tag" >/dev/null || die "the release $tag is at GitHub already"
+  tag_is_pushed "$tag" || die "the tag $tag at GitHub is on another commit than here"
+  build_state "$p" "$v" || die "cannot read the build of $tag"
+  [ "$STATE" != running ] || die "GitHub still builds $tag, and its last job makes a draft: scripts/release-github.sh take-files"
+  # shellcheck source=scripts/rust-env.sh
+  source scripts/rust-env.sh >/dev/null
+  ensure_key
+  cmd_verify "$folder"; manifest_is "$folder" "$p" "$v" "$tag"
+  d="$WORK/out"; mkdir "$d"; cp "$folder"/* "$d/"
+  if [ "$p" = client ]; then
+    [ -f "$dmg" ] || die "there is no disk image '$dmg': scripts/release-macos.sh makes it"
+    need_disk_image "$dmg" "$v" "$tag"
+    [ -d "$files" ] || die "there is no $files: scripts/release-github.sh take-files client"
+    cp "$dmg" "$files"/* "$d/"
+    complete_client "$d" "$v" "$tag"
+  fi
+  new_draft "$p" "$v" "$d"
+  echo "draft $tag made. Next: scripts/release-github.sh check-draft $p --built-here"
+}
+
 cmd_check_draft() {
   local kind=${1:-} v tag dir state
   case "$kind" in
@@ -275,8 +377,8 @@ cmd_check_draft() {
     joint) v=$(joint_version); tag="v$v" ;;
     *) die "say which draft: server, client or joint (see --help)" ;;
   esac
-  shift; ACCEPT=0
-  while [ $# -gt 0 ]; do case "$1" in --accept-files) ACCEPT=1 ;; *) die "unknown option $1 (see --help)" ;; esac; shift; done
+  shift; ACCEPT=0 BUILT_HERE=0
+  while [ $# -gt 0 ]; do case "$1" in --accept-files) ACCEPT=1 ;; --built-here) BUILT_HERE=1 ;; *) die "unknown option $1 (see --help)" ;; esac; shift; done
   tag_commit "$tag" >/dev/null
   state=$(release_exists "$tag") || die "GitHub has no draft $tag. See scripts/release-github.sh wait"
   [ "$state" = true ] || die "$tag is public already, not a draft"
@@ -296,7 +398,8 @@ cmd_check_draft() {
   fi
   check_files "$dir" "$kind" "$v"
   check_notes "$dir" "$kind" "$v" "$tag"
-  check_provenance "$dir" "$kind" "$v"
+  if [ "$BUILT_HERE" = 1 ]; then echo "provenance: none, because this PC and a Mac built the files. The signed lists give the proof"
+  else check_provenance "$dir" "$kind" "$v"; fi
   echo "the draft $tag ($v) is good. Its files: $dir"
   if [ "$kind" = joint ]; then echo "Next: scripts/release.sh publish server, client (if they are drafts), then joint"
   else echo "Next: install these files on the devices, then scripts/release.sh publish $kind (a full release: the joint draft first)"; fi
@@ -305,7 +408,8 @@ cmd_check_draft() {
 # The client release from the files of the build at GitHub and the disk image of a Mac. The same
 # work as the job "release-client" of ci.yml.
 cmd_make_draft() {
-  local v tag dmg want f name d apk pre=()
+  local v tag dmg f name d apk
+  case "${1:-}/${2:-}" in server/--here|client/--here) make_draft_here "$1" "${@:3}"; return ;; esac
   case "${1:-}" in
     client) ;;
     server) die "a server release has no macOS file: GitHub makes its draft from the tag" ;;
@@ -314,7 +418,7 @@ cmd_make_draft() {
   esac
   dmg=${2:-}; [ -f "$dmg" ] || die "there is no disk image '$dmg': scripts/release-macos.sh makes it"
   need_key
-  v=$(scripts/lib/version.sh client); tag="client-v$v"; want="TapKVM-$v-macos-apple-silicon.dmg"; apk="tapkvm-android-$v.apk"
+  v=$(scripts/lib/version.sh client); tag="client-v$v"; apk="tapkvm-android-$v.apk"
   if release_exists "$tag" >/dev/null; then
     build_state client "$v" || die "cannot read the build of $tag"
     [ "$STATE" != passed ] || die "GitHub made the disk image of $tag and a draft with it"
@@ -322,10 +426,7 @@ cmd_make_draft() {
   fi
   need_no_macos_from_github "$v"
   tag_is_pushed "$tag" || die "the tag $tag at GitHub is on another commit than here"
-  # release-macos.sh writes this record: the disk image is of this version and commit.
-  [ "${dmg##*/}" = "$want" ] || die "the disk image must have the name $want"
-  [ "$(cat "$dmg.record" 2>/dev/null)" = "$(tag_commit "$tag") $(sha256 "$dmg" | cut -d' ' -f1)" ] \
-    || die "$dmg is not the disk image that scripts/release-macos.sh made from $tag"
+  need_disk_image "$dmg" "$v" "$tag"
   # shellcheck source=scripts/rust-env.sh
   source scripts/rust-env.sh >/dev/null
   ensure_key
@@ -342,13 +443,8 @@ cmd_make_draft() {
   for f in x64 arm64; do
     cp "$WORK/in/windows-setup-$f/tapkvm-client-$v-windows-$f-setup.exe" "$d/" || die "build $RUN has no setup program for Windows ($f)"
   done
-  (cd "$d" && sha256 -- *.zip *-setup.exe "$want" "$apk" > SHA256SUMS-desktop)
-  cargo xtask sign "$d/SHA256SUMS-desktop" --key "$(release_key)" >/dev/null
-  cmd_verify "$d"
-  manifest_is "$d" client "$v" "$tag"
-  case "$v" in *-*) pre=(--prerelease) ;; esac
-  PART=client; say "draft $tag"
-  gh release create "$tag" -R "$R" --draft --latest=false --verify-tag ${pre[@]+"${pre[@]}"} --title "$(title) $v" --notes-file "$d/RELEASE-NOTES.md" "$d"/*
+  complete_client "$d" "$v" "$tag"
+  new_draft client "$v" "$d"
   echo "draft $tag made. Next: scripts/release-github.sh check-draft client"
 }
 
@@ -390,6 +486,8 @@ case "$cmd" in
   push-main) need_gh; cmd_push_main ;;
   push-tag) need_gh; cmd_push_tag "$@" ;;
   wait) need_gh; cmd_wait "$@" ;;
+  stop-build) need_gh; case "${1:-}" in server|client) stop_build "$1-v$(scripts/lib/version.sh "$1")" ;; *) die "say server or client" ;; esac ;;
+  take-files) need_gh; cmd_take_files "$@" ;;
   check-draft) need_gh; cmd_check_draft "$@" ;;
   make-draft) need_gh; cmd_make_draft "$@" ;;
   secrets) need_gh; cmd_secrets "$@" ;;

@@ -4278,3 +4278,16 @@ TapKVM could install only the firmware that its own package has (D248). A person
 | An older version | allow it with a question. **refuse it** | As before | The starter program refuses it in any case |
 | When | by itself at night. **only after a click and a confirmation** | The keyboard does not stop by surprise | The source sees it go away for a moment |
 | Who downloads | the root helper. **the server itself, as for the client downloads** | No new right for the root helper | The file goes only to the serial port |
+
+## D276 — One script for a release that the PC builds (2027-01-02)
+
+The releases 1.7.2 to 1.8.0 came from the PC and the Mac of the owner, because the builds at GitHub need hours. The scripts for this were outside the repository, each with one version in it. Nobody else could use them, and no test covered them.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the steps are | notes. **`scripts/release-here.sh`, on top of the scripts of D214** | One command for the release | The checks of the drafts and the tags exist only once |
+| After a fault | start again. **go on at the step that failed** | A late fault costs minutes | The long steps have their result already |
+| The tests on macOS | with the disk image, after the tag. **before something goes to GitHub** | A fault of macOS only needs no new version | In 1.8.0, a test failed there after the tag was public |
+| What is public | all at the end. **only with `--publish`** | The script stops at the good drafts | A person can test the files first |
+| The files that only GitHub makes | build them here. **take three files, then stop the build** | No change in the workflow | The owner wants the setup programs and the signature of the Android app from GitHub |
+| A device | commands by hand. **`scripts/update-device.sh`, only for a public release** | The server and the Pico in one step | It checks the signature, and the Pico waits until the server runs |

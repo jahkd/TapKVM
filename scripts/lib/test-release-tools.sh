@@ -20,6 +20,9 @@
 #  i) the Mac: a changed tree, a copy with another checksum. It removes only its own folder
 #  j) after a release: only named files of TapKVM go, only with --delete, and none that a process uses
 #  k) two different versions get no joint release
+#  m) a release that this PC and a Mac build: the tests on the Mac before the tag, the files that
+#     only GitHub makes, the drafts, no publishing without --publish, and after a fault it goes on
+#     at the same step. Then a device gets the public release, and its Pico the new firmware
 #  Also: a question that GitHub does not answer never counts as a good answer (d, g)
 #  l) no secret is in the output, a log file, a release or the arguments of a program
 set -euo pipefail
@@ -28,7 +31,7 @@ REPO=$PWD
 T=$(mktemp -d); trap 'rm -rf "${T:?}"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
-for s in release-check release-github release-macos; do [ -x "$REPO/scripts/$s.sh" ] || fail "no scripts/$s.sh"; done
+for s in release-check release-github release-macos release-here update-device; do [ -x "$REPO/scripts/$s.sh" ] || fail "no scripts/$s.sh"; done
 python3 -c 'import yaml' 2>/dev/null || fail "python3 with PyYAML is needed (apt install python3-yaml)"
 
 # a) The steps and ci.yml.
@@ -85,7 +88,7 @@ export HOME="$H" XDG_CACHE_HOME="$H/.cache" TMPDIR="$T/tmp" G ARGS MAC MARK
 unset TAPKVM_CACHE CARGO_TARGET_DIR TAPKVM_RELEASE_KEY TAPKVM_REPO CI
 export GH_TOKEN="$MARK-gh" GITHUB_TOKEN="$MARK-github" TAPKVM_RELEASE_KEY_B64="$MARK-key64" TAPKVM_ANDROID_KEYSTORE_PASS="$MARK-pass"
 export GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
-export TAPKVM_RELEASE_POLL=0.05
+export TAPKVM_RELEASE_POLL=0.05 TAPKVM_DEVICE_POLL=0
 CACHE="$H/.cache/tapkvm"
 : > "$ARGS"
 
@@ -119,6 +122,7 @@ case "$1 ${2:-}" in
   "run list") # by --workflow and --branch
     b=$(opt --branch "$@"); w=$(opt --workflow "$@")
     jq --arg b "$b" --arg w "${w%.yml}" 'map(select((.workflow == $w) and ($b == "" or .headBranch == $b)))' "$G/runs.json" | jq -r "$JQ" ;;
+  "run cancel") jq --argjson i "$3" 'map(if .databaseId == $i then .status = "completed" | .conclusion = "cancelled" else . end)' "$G/runs.json" > "$G/runs.new"; mv "$G/runs.new" "$G/runs.json" ;;
   "run download") d=$(opt -D "$@"); s=$G/artifacts/$3/$(opt -n "$@"); [ -d "$s" ] || { echo "no artifact" >&2; exit 1; }; mkdir -p "$d"; cp -r "$s/." "$d/" ;;
   "release list") for f in "$G"/rel/*.draft; do [ "$(cat "$f")" = true ] || jq -n --arg t "$(basename "$f" .draft)" '{tagName:$t}'; done | jq -s . | jq -r "$JQ" ;;
   "release view") t=$3; [ -e "$G/rel/$t.draft" ] || { echo "release not found" >&2; exit 1; }
@@ -144,12 +148,15 @@ case "${1:-} ${2:-}" in
   "xtask verify-sig") [ "$(sig "$(cat deploy/update-keys/k.pub)" "$3")" = "$(cat "$3.sig")" ] || { echo "bad signature" >&2; exit 1; } ;;
   "xtask bundle") while [ $# -gt 1 ]; do shift; done; echo pkg > "$1" ;;
   "xtask sbom") [ "${3:-}" != -o ] || echo '{"metadata":{"component":{}}}' > "$4" ;;
+  "test "*) [ ! -e "$HOME/tests-fail" ] || { echo "test result: FAILED. 1 failed"; exit 1; } ;;
   +*" fuzz") [ "$3" != list ] || echo target_one ;;
 esac
 STUB
 cat > "$B/git" <<STUB
 #!/usr/bin/env bash
 printf 'git %s\n' "\$*" >> "\$ARGS"
+# With the file no-remove, "git worktree add" makes the folder and then reports a fault.
+if [ -e "$T/no-remove" ] && [ "\$1 \$2" = "worktree add" ]; then "$(command -v git)" "\$@"; exit 1; fi
 exec "$(command -v git)" "\$@"
 STUB
 cat > "$B/docker" <<'STUB'
@@ -174,6 +181,8 @@ cat > "$B/ssh" <<'STUB'
 #!/usr/bin/env bash
 printf 'ssh %s\n' "$*" >> "$ARGS"
 while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; *) break ;; esac; done
+# The device is the folder $MAC.box. Its programs are in bin, and its server has the version in the file "version".
+if [ "$1" = me@box.example ]; then shift; cd "$MAC.box"; exec env -i HOME="$MAC.box" PATH="$MAC.box/bin:$PATH" ARGS="$ARGS" bash -c "$*"; fi
 [ "$1" = me@mac.example ] || { echo "ssh: no such host $1" >&2; exit 255; }
 shift; [ ! -e "$MAC.down" ] || exit 255
 cd "$MAC"; exec env -i HOME="$MAC" PATH="$MAC/bin:$PATH" ARGS="$ARGS" MARK="$MARK" GIT_CONFIG_COUNT=1 \
@@ -183,16 +192,38 @@ cat > "$B/scp" <<'STUB'
 #!/usr/bin/env bash
 printf 'scp %s\n' "$*" >> "$ARGS"
 while [ $# -gt 2 ]; do shift; done
+case "$2" in me@box.example:*) cp "$1" "${2#*:}"; exit ;; esac
 cp "${1#me@mac.example:}" "$2"; [ ! -e "$MAC.bad-copy" ] || echo x >> "$2"
 STUB
 printf '#!/bin/sh\nshift\nexec "$@"\n' > "$MAC/bin/caffeinate"
 printf '#!/bin/sh\nshift 2\nexec sha256sum "$@"\n' > "$MAC/bin/shasum"
-chmod +x "$B"/* "$MAC"/bin/*
+mkdir -p "$MAC.box/bin"; echo "1.9.0 1.9.0" > "$MAC.box/version"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' > "$MAC.box/bin/sudo"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "${BOX_ARCH:-amd64}"\n' > "$MAC.box/bin/dpkg"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ ! -e "$HOME/stopped" ]\n' > "$MAC.box/bin/systemctl"
+cat > "$MAC.box/bin/apt-get" <<'STUB'
+#!/usr/bin/env bash
+echo "apt-get $*" >> "$ARGS"; f=${*: -1}; [ -f "$f" ] || exit 1
+v=${f##*tapkvm-server_}; read -r _ fw < "$HOME/version"; echo "${v%%_*} $fw" > "$HOME/version"
+STUB
+cat > "$MAC.box/bin/tapkvm-server" <<'STUB'
+#!/usr/bin/env bash
+echo "tapkvm-server $*" >> "$ARGS"; read -r v fw < "$HOME/version"
+case "$*" in
+  --version) echo "tapkvm-server $v" ;;
+  "admin kvm status") [ -e "$HOME/no-pico" ] || [ "$v" = "$fw" ] || echo "         Install it with: admin kvm firmware --update" ;;
+  "admin kvm firmware --update") echo "$v $v" > "$HOME/version"; echo "The Pico now runs firmware $v." ;;
+esac
+STUB
+chmod +x "$B"/* "$MAC"/bin/* "$MAC.box"/bin/*
 
 # --- the repository, with 1.9.0 of both parts public ----------------------------------------
 cd "$W"
 mkdir -p scripts/lib crates/tapkvm-{server,client,pkg} android ios packaging deploy/update-keys docs firmware/tapkvm-hid-bridge fuzz docker tests/e2e .github/workflows
-cp "$REPO"/scripts/{release,release-check,release-github,release-macos,clean-stale,paths,macos-release-files}.sh scripts/
+cp "$REPO"/scripts/{release,release-check,release-github,release-macos,release-here,update-device,clean-stale,paths,macos-release-files}.sh scripts/
 cp "$REPO"/scripts/lib/{version,prev-release,dist,release-lib}.sh scripts/lib/
 cp "$REPO/.github/workflows/ci.yml" .github/workflows/
 : > scripts/rust-env.sh
@@ -213,7 +244,16 @@ done
 STUB
 cat > scripts/package.sh <<'STUB'
 #!/usr/bin/env bash
-echo "${0##*/} $*" >> "$ARGS"; [ "$1" = all ] || exit 0
+echo "${0##*/} $*" >> "$ARGS"
+# Into a release folder: all packages except the .rpm of the server, which a release then misses.
+if [ "$1" != all ]; then
+  p="" d=""; while [ $# -gt 0 ]; do case "$1" in --part) p=$2 ;; --out) d=$2 ;; esac; shift; done
+  [ -n "$d" ] || exit 0
+  v=$(scripts/lib/version.sh "${p:-client}")
+  if [ "$p" = server ]; then echo deb > "$d/tapkvm-server_${v}_amd64.deb"
+  else for f in _${v}_amd64.deb -$v-1.x86_64.rpm -$v-linux-x86_64.tar.gz -$v-windows-x64.zip -$v-windows-arm64.zip; do echo "$f" > "$d/tapkvm-client$f"; done; fi
+  exit 0
+fi
 mkdir -p dist/prod/packages; for p in server client; do echo "$p of $(git rev-parse HEAD)" > "dist/prod/packages/tapkvm-${p}_$(scripts/lib/version.sh "$p")_amd64.deb"; done
 STUB
 cat > scripts/build-firmware.sh <<'STUB'
@@ -327,8 +367,8 @@ ran() { tail -n "+$((MARKLINE + 1))" "$ARGS" | grep -qE -- "$1"; }
 
 # b) The parts.
 WHERE=b
-for s in release-check release-github release-macos; do r 0 $s.sh --help; says "$s.sh"; silent '^(set |ROOT=)'; done
-r 0 release-github.sh --help; for x in push-main alerts push-tag wait check-draft make-draft secrets; do says "release-github.sh $x"; done
+for s in release-check release-github release-macos release-here update-device; do r 0 $s.sh --help; says "$s.sh"; silent '^(set |ROOT=)'; done
+r 0 release-github.sh --help; for x in push-main alerts push-tag wait take-files check-draft make-draft secrets; do says "release-github.sh $x"; done
 r 1 release-check.sh; says "server, client or full"
 r 1 release-check.sh joint; says "joint release builds nothing"
 r 1 release-github.sh wait joint; says "starts no build"
@@ -341,6 +381,12 @@ r 1 release-macos.sh server me@mac.example; says "no macOS file"
 r 1 release-macos.sh joint me@mac.example; says "release.sh joint"
 r 1 release-macos.sh client; says "<user>@<host>"
 r 1 release-macos.sh client -oProxyCommand=x; says "<user>@<host>"
+r 1 release-macos.sh test; says "<user>@<host>"
+r 1 release-here.sh joint; says "server, client or full"
+r 1 release-here.sh full; says "--mac <user>@<host>"
+r 1 release-here.sh client --mac -oProxyCommand=x; says "<user>@<host>"
+r 1 update-device.sh; says "<user>@<host>"
+r 1 release-github.sh take-files server; says "client or full"
 ok
 
 # c) Server only.
@@ -548,6 +594,55 @@ ok
 # k) Different versions.
 WHERE=k
 r 1 release.sh tag joint; says "one version"; says 'RELEASING.md, "Parts that were published at different times"'; r 1 release-github.sh push-tag joint; says "one version"; r 1 release-github.sh check-draft joint; says "one version"
+ok
+
+# m) Built here.
+WHERE=m
+for p in server client; do perl -pi -e "s/^## \\[Unreleased\\]\$/## [Unreleased]\n\n- built here $p/" "CHANGELOG-$p.md"; done; q commit -qam "Work"
+r 0 release.sh bump server 3.0.0 --no-tag; r 0 release.sh bump client 3.0.0 --no-tag; scan
+head=$(q rev-parse HEAD)
+# The builds that GitHub starts for the two tags.
+RUN=$((RUN + 1)); server_run=$RUN; run ci server-v3.0.0 "$(q rev-parse HEAD~1)" in_progress ""; job cross success | jq -s '{jobs:.}' > "$G/jobs-$RUN.json"
+RUN=$((RUN + 1)); run ci client-v3.0.0 "$head" in_progress ""; a="$G/artifacts/$RUN"; mkdir -p "$a"/{android,windows-setup-x64,windows-setup-arm64}
+echo "apk 3.0.0" > "$a/android/tapkvm-android-3.0.0.apk"; for j in x64 arm64; do echo "setup $j" > "$a/windows-setup-$j/tapkvm-client-3.0.0-windows-$j-setup.exe"; done
+here_jobs() { { job "windows-setup (windows-2022, x64)" "$1"; job "windows-setup (windows-11-arm, arm64)" success; job android success; } | jq -s '{jobs:.}' > "$G/jobs-$RUN.json"; }
+here_jobs failure
+here=(full --mac me@mac.example --prev "$prev")
+# A test that fails on the Mac stops all of it before something goes to GitHub.
+touch "$MAC/tests-fail"; mark; r 1 release-here.sh "${here[@]}"; says "mac-tests"; says "test result: FAILED"; rm "$MAC/tests-fail"
+ran '^git.* push ' && fail "m) a push after a test that failed on the Mac"
+[ -z "$(q tag -l '*3.0.0')" ] || fail "m) a tag after a test that failed on the Mac"
+find "$MAC" -maxdepth 1 -name 'tapkvm-release.*' -exec rm -rf {} +
+# A job of GitHub that fails is named. The steps beside it end, and their work stays.
+mark; r 1 release-here.sh "${here[@]}"; says "github-files"; says "windows-setup .*x64"; says "ok +check"; says "ok +disk-image"
+ran 'cargo test .*--no-fail-fast.*tapkvm-client' || fail "m) no tests on the Mac"
+[ -z "$(find "$MAC" -maxdepth 1 -name 'tapkvm-release.*')" ] || fail "m) a folder on the Mac stays"
+[ ! -e "$G/rel/client-v3.0.0.draft" ] || fail "m) a draft without the files of GitHub"
+here_jobs success
+# A fault in the middle of a step, where the commands after it would succeed, stops the step.
+touch "$T/no-remove"; r 1 release-here.sh "${here[@]}"; says "FAIL +folder-server"; silent "ok +folder-server"; rm "$T/no-remove"; q worktree prune
+# It goes on there, and stops before the public step.
+mark; r 1 release-here.sh "${here[@]}"; says "done before.*push-main"; says "added: tapkvm|missing: tapkvm|accept-files"
+ran '^git.* push .*refs/heads/main|cargo test|^build-macos' && fail "m) a step ran again"
+mark; r 0 release-here.sh "${here[@]}" --accept-files; says "--publish"; silent "published"
+for x in server-v3.0.0 client-v3.0.0 v3.0.0; do [ "$(cat "$G/rel/$x.draft")" = true ] || fail "m) $x is not a draft"; done; latest v2.1.0
+[ "$(jq -r --argjson i "$server_run" '.[] | select(.databaseId == $i) | .conclusion' "$G/runs.json")$(jq -r --argjson i "$RUN" '.[] | select(.databaseId == $i) | .conclusion' "$G/runs.json")" = cancelledcancelled ] || fail "m) a build at GitHub goes on and can write over a draft"
+d="$G/rel/client-v3.0.0"; for x in TapKVM-3.0.0-macos-apple-silicon.dmg tapkvm-android-3.0.0.apk tapkvm-client-3.0.0-windows-x64-setup.exe tapkvm-client-3.0.0-windows-arm64-setup.exe; do grep -q " $x\$" "$d/SHA256SUMS-desktop" || fail "m) $x is not in the signed list"; done
+[ "$(cut -c1-12 <<<"$(q rev-parse 'server-v3.0.0^{commit}')")" = "$(jq -r .commit "$G/rel/server-v3.0.0/RELEASE.json")" ] || fail "m) the server is not of its tag"
+q worktree list | grep -q 'release/' && fail "m) the folder of the older tag stays"
+# Another commit is another release.
+q commit -q --allow-empty -m "Later"; r 1 release-here.sh "${here[@]}" --publish; says "Release client 3.0.0|commit"; q reset -q --hard "$head"
+# A device gets only a public release.
+r 1 update-device.sh me@box.example; says "not public"; [ "$(cat "$MAC.box/version")" = "1.9.0 1.9.0" ] || fail "m) a draft went to the device"
+mark; r 0 release-here.sh "${here[@]}" --accept-files --publish --device me@box.example; says "published v3.0.0"; says "ok +device"; latest v3.0.0
+[ "$(cat "$MAC.box/version")" = "3.0.0 3.0.0" ] || fail "m) the device has $(cat "$MAC.box/version")"
+ran '^apt-get .*install' || fail "m) no installation"
+# A board without a Pico, a server that does not start, a file that somebody changed.
+echo "1.9.0 1.9.0" > "$MAC.box/version"; touch "$MAC.box/no-pico"; mark; r 0 update-device.sh me@box.example; ran 'firmware --update' && fail "m) an update for a Pico that is not there"; rm "$MAC.box/no-pico"
+echo "1.9.0 1.9.0" > "$MAC.box/version"; touch "$MAC.box/stopped"; mark; r 1 update-device.sh me@box.example; says "does not run"; ran 'firmware --update' && fail "m) the Pico got firmware from a server that does not run"; rm "$MAC.box/stopped"
+cp "$G/rel/server-v3.0.0/tapkvm-server_3.0.0_amd64.deb" "$T/deb"; echo x >> "$G/rel/server-v3.0.0/tapkvm-server_3.0.0_amd64.deb"
+mark; r 1 update-device.sh me@box.example; says "checksum"; ran '^scp' && fail "m) a changed file went to the device"; mv "$T/deb" "$G/rel/server-v3.0.0/tapkvm-server_3.0.0_amd64.deb"
+[ -z "$(find "$MAC.box" -name '*.deb')" ] || fail "m) the package stays on the device"
 ok
 
 # j) After a release.

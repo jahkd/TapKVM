@@ -40,7 +40,7 @@ const REAP_EVERY: Duration = Duration::from_millis(20);
 pub(super) const MOST_CHIPS: usize = 4;
 /// The ways of this system, in this order. The later ones are for older chips and drivers, and
 /// for ARM boards.
-const WAYS: &[&str] = if cfg!(windows) {
+pub(super) const WAYS: &[&str] = if cfg!(windows) {
     &["Vulkan Video", "Direct3D 11"]
 } else if cfg!(target_os = "macos") {
     &["VideoToolbox"]

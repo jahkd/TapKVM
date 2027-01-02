@@ -11,6 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [1.8.0] - 2027-01-02
 
+This section also has the changes of 1.3.1 to 1.7.3. The newest are first. Text that names 1.6.0 means 1.6.1.
+
 ### Added
 
 - **The admin page installs the newest Pico firmware from GitHub (D275).** *System → Maintenance → Pico firmware* shows the version on the board, the one of TapKVM and the newest one. It installs a version, or installs the same one again. It works for the Pico, the Pico 2 and their W models. TapKVM checks the signature, the chip and the version before it sends the file. `admin kvm firmware --github` does the same.
@@ -21,41 +23,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **The sketch for Arduino boards is a file of the release.** It is `tapkvm-hid-bridge-1.8.0-arduino.ino`, with its version in the first line. Its rules did not change.
 - The log names each graphics chip with its driver, and says why a chip does not encode video. It also says why the listener of the unencrypted stream ended.
 - [A list of graphics chips](docs/HARDWARE.md) that encode for the server: cards, processors with graphics, mini PCs and thin clients.
-
-### Fixed
-
-- `tapkvm-server admin device reports` prints "time not known" if an app did not measure the decoding. It printed 0.0 ms.
-- **If the system refuses the rules of the firewall, TapKVM warns you.** Before, the firewall showed as on, and only a debug line in the log had the reason. The page *Jobs* now shows how the last change of the rules ended.
-- The list of system updates stopped at 200 rows and did not say so.
-- The admin page said that it knows no video encoder in a graphics chip of another maker, also if its encoder worked.
-
-### Security
-
-- **TapKVM warns you if Cloudflare gives the tunnel a route that is not from TapKVM (D270).** The admin page shows the route, and the bell and the audit trail have it. The device blocks it in any case.
-- **On a new device, two protections from the security checks are on from the start (D271).** They are the kernel protections and the block of unused network protocols. `--no-security-tools` leaves them out. An update changes nothing on a device that has TapKVM already.
-- **Remote access starts only if the kernel blocks the tunnel from your network (D270).** The block existed before, but a kernel without the function for it (cgroup BPF) ignored it. The tunnel now checks the block before each start. Thus the tunnel cannot reach another device on your network, also if somebody takes over Cloudflare. The systems of Raspberry Pi, Debian, Ubuntu and Fedora have the function. On a kernel without it, remote access stops with this update, and the page says why.
-
-## [1.7.3] - 2027-01-01
-
-### Added
-
 - **The admin page sets how many can watch at the same time (D266).** *Settings → Video → Viewers at the same time* takes 1 to 100. It counts from the next viewer on, without a restart. Until you set it, the config file counts, with 6 as the default. All viewers share the uplink budget, so increase it too.
-
-## [1.7.2] - 2027-01-01
-
-### Added
-
 - **The diagnostics of a device stay after it left (D263).** Select *Diagnostics* in *Clients & users*, *Devices*. It shows the last 10 connections of each device, for 30 days at most. It needs a confirmation, and each look is in the audit trail. The box keeps them only if the person at the device allows it, and deletes them when the person turns that off. Apps of 1.7.1 send their details as before, and the box does not keep those.
 - `tapkvm-server admin device reports <id>` shows the same on the command line.
-
-### Changed
-
-- **The first report of a stream comes after six seconds (D263).** Before, a visit of less than ten seconds left no numbers.
-
-## [1.7.1] - 2027-01-01
-
-### Added
-
 - **TapKVM updates a Pico over the serial wires (D248).** The Pico stays in the source, and nobody presses a button. *Settings → Remote control* shows the version on the board. A power cut does no harm, because the old firmware stays until the new one is checked. The first installation of 1.7.1 on a Pico needs the button one more time ([firmware](firmware/README.md)).
 - **A setting for a source that is a computer (D246).** *The source is: A computer* gives a Pico a keyboard that a BIOS accepts, and five mouse buttons. It also has F13 to F24, media keys, and Japanese and Korean keys. A key wakes a computer that sleeps.
 - **TapKVM changes the speed of a CH9329 (D247)**, and it says why the module refused a command.
@@ -65,31 +35,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **The box reads the stream of a viewer (D262).** With the same switch, an app sends numbers about its stream each ten seconds. *Details* says in words what is wrong, and what to do. The box checks each report.
 - **A SOC 2 page (D261).** *Security checks → SOC 2* shows the state of each criterion, what needs attention, the audit trail and the files for an auditor.
 - **The dashboard shows the sound rate of the source, and silence (D251).** With a C790, *Copy protection* says if the source protects its video with HDCP (D258).
-
-### Changed
-
-- **A safer change of the database at an update (D260).** The database knows its format. TapKVM changes a database of each older version completely or not at all, and keeps a copy for 30 days.
-- **The test of the adapter names the fault (D253).** It finds wires that touch each other, a wrong speed and the other kind of adapter. It also finds an adapter that answered before and is silent now. One-way wiring works as before.
-
-### Fixed
-
-- **The tabs *Events* and *Audit trail* have space between them (D261).** The same style was missing in *Lynis* and *Files*.
-- **Sound had a wrong pitch and gaps with some sources (D251).** A DVR with 32000 samples a second was recorded as 48000. Now the box records at the rate of the source and converts it.
-- **The setup hotspot opens its page on phones that did not show it (D252).** If it does not open, `http://tapkvm.setup` is the address.
-- **Clicks of the relative mouse work on a DVR with an old Linux (D254).** With the Pico firmware of 1.7.0, the pointer moved and the clicks did nothing. Copy the new firmware to the Pico.
-- **Fast movements of the relative mouse arrive completely (D245).** A Pico lost a part of them. With a CH9329, the pointer no longer comes after the hand.
-- **No key stays down when an adapter loses its connection (D246).** With the new firmware, a Pico or Arduino releases all keys after 3 seconds.
-
-### Security
-
-- **A Pico runs only signed firmware (D248).** The HDMI source cannot change its program through USB, and the Pico refuses older firmware.
-
-## [1.7.0] - 2026-12-31
-
-This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1. The newest are first. Text that names 1.6.0 means 1.6.1.
-
-### Added
-
 - **`tapkvm-server admin update sync-package`** gives apt or dnf the package of the installed version, also from a folder on a device without internet.
 - The licence texts of the parts of the admin page are on the device at `/licenses.txt`.
 - **Video above 1080p at 30 (D216):** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and the viewers can do it. A Raspberry Pi keeps its levels. The largest sizes need a higher uplink budget, and the settings page shows how much.
@@ -132,6 +77,9 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1
 
 ### Changed
 
+- **The first report of a stream comes after six seconds (D263).** Before, a visit of less than ten seconds left no numbers.
+- **A safer change of the database at an update (D260).** The database knows its format. TapKVM changes a database of each older version completely or not at all, and keeps a copy for 30 days.
+- **The test of the adapter names the fault (D253).** It finds wires that touch each other, a wrong speed and the other kind of adapter. It also finds an adapter that answered before and is silent now. One-way wiring works as before.
 - **The Pico and the Pico 2 show the source the same USB device as the Arduino (D241).** The keyboard and both mice are on one interface. Before, each had its own, and a DVR could ignore the movement of the absolute mouse. To get this, copy the new UF2 file to the Pico ([firmware](firmware/README.md)). The server works with the old and the new firmware.
 - **The relative mouse type is the default (D240).** Almost every source takes it, and many DVRs take only the clicks of an absolute mouse. A box on which nobody selected a type changes with this update. For a computer, you can select *Absolute* in **Settings → Remote control**. A type that you selected stays.
 - **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
@@ -172,6 +120,16 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1
 
 ### Fixed
 
+- `tapkvm-server admin device reports` prints "time not known" if an app did not measure the decoding. It printed 0.0 ms.
+- **If the system refuses the rules of the firewall, TapKVM warns you.** Before, the firewall showed as on, and only a debug line in the log had the reason. The page *Jobs* now shows how the last change of the rules ended.
+- The list of system updates stopped at 200 rows and did not say so.
+- The admin page said that it knows no video encoder in a graphics chip of another maker, also if its encoder worked.
+- **The tabs *Events* and *Audit trail* have space between them (D261).** The same style was missing in *Lynis* and *Files*.
+- **Sound had a wrong pitch and gaps with some sources (D251).** A DVR with 32000 samples a second was recorded as 48000. Now the box records at the rate of the source and converts it.
+- **The setup hotspot opens its page on phones that did not show it (D252).** If it does not open, `http://tapkvm.setup` is the address.
+- **Clicks of the relative mouse work on a DVR with an old Linux (D254).** With the Pico firmware of 1.7.0, the pointer moved and the clicks did nothing. Copy the new firmware to the Pico.
+- **Fast movements of the relative mouse arrive completely (D245).** A Pico lost a part of them. With a CH9329, the pointer no longer comes after the hand.
+- **No key stays down when an adapter loses its connection (D246).** With the new firmware, a Pico or Arduino releases all keys after 3 seconds.
 - **The admin page in the apps gave an error for its manifest.** The browser asked for the file without the cookie of the page, and the app refused it (403). The page itself worked.
 - **A box without Wi-Fi does not restart by itself (D242).** The Wi-Fi repair restarted a device up to three times a day when it found no Wi-Fi chip, also when the network cable worked. Now it repairs only a chip that worked before, and it restarts the device only if no other network works.
 - **A network cable that NetworkManager does not manage counts as a network.** Before, the setup hotspot could start although the cable worked.
@@ -273,6 +231,10 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1
 
 ### Security
 
+- **TapKVM warns you if Cloudflare gives the tunnel a route that is not from TapKVM (D270).** The admin page shows the route, and the bell and the audit trail have it. The device blocks it in any case.
+- **On a new device, two protections from the security checks are on from the start (D271).** They are the kernel protections and the block of unused network protocols. `--no-security-tools` leaves them out. An update changes nothing on a device that has TapKVM already.
+- **Remote access starts only if the kernel blocks the tunnel from your network (D270).** The block existed before, but a kernel without the function for it (cgroup BPF) ignored it. The tunnel now checks the block before each start. Thus the tunnel cannot reach another device on your network, also if somebody takes over Cloudflare. The systems of Raspberry Pi, Debian, Ubuntu and Fedora have the function. On a kernel without it, remote access stops with this update, and the page says why.
+- **A Pico runs only signed firmware (D248).** The HDMI source cannot change its program through USB, and the Pico refuses older firmware.
 - **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
 - **TapKVM does not select a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. TapKVM recognizes a webcam by its name and its maker. A webcam without such a name can still be selected when no card is connected at the start. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
 - The page no longer tells you to connect the TX pin of an adapter directly to the board (D201). A 5 V adapter can damage the pins of the board, which take only 3.3 V.

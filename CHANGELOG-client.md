@@ -11,6 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [1.8.0] - 2027-01-02
 
+This section also has the changes of 1.3.1 to 1.7.3. The newest are first. Text that names 1.6.0 means 1.6.1.
+
 ### Added
 
 - **Desktop: the video hardware of many more computers works (D269).** Before, the app needed a driver with Vulkan Video. Now it also uses the decoder of Windows (Direct3D 11), and VA-API on Linux. This covers Intel from the 6th generation and the small N and J chips. It also covers AMD processors with graphics, Radeon RX 400 and later, and GeForce GTX 10 and later. [The list](docs/CLIENT.md) has the details. On Windows, select *Hardware* in *Video decoding*.
@@ -18,60 +20,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **iPad: the app captures a real mouse with the mouse type *Relative* (D274).** Click the picture. Ctrl+Alt+M frees the mouse.
 - Desktop: with `RUST_LOG=info`, the app writes each connection, and why it ended.
 - **Desktop: the shared details name the graphics chips of the computer (D269).** They go out only if *Share diagnostics with this box* is on.
-
-### Fixed
-
-- **Desktop: the report of the stream has the time to decode a picture (D269).** It was always 0.
-- **The names of the mouse types say when to use each one.** *Relative* works with almost any source. *Absolute* is the best one for a computer. The old name said that *Relative* is for DVRs.
-
-## [1.7.3] - 2027-01-01
-
-### Added
-
 - **Desktop: *Video decoding* is in the *View* menu too (D267).** You can change between *Automatic*, *Hardware* and *Software* while you watch. The menu also shows what is in use now. The phone apps have this in *More*.
-
-### Fixed
-
-- **Android app: the bar in full screen has light icons in the dark theme (D268).** They were black on a dark bar.
-- **Desktop: the status bar is easy to read in the light theme (D268).** The dots and the text for an unencrypted link were too pale.
-
-- **Android app: you can drag with a touchpad on FydeOS (D264).** Some touchpads name the button only in the press. Others name it only in the movement. The app then released the button at the first movement, or turned the wheel. Now the button stays down until you release it.
-- **Android app: the video hardware of more devices works (D265).** Some decoders refused to start, because the app asked them for a low delay. The app then used software. Now it asks again with fewer settings. A tablet with a Spreadtrum chip reported this fault. If a device has more than one video hardware, each one gets its turn before the software.
-- **Android app: the first drag after *Take control* works with the relative mouse type (D264).** The app captured the mouse while the button was down. Now it captures the mouse after the click.
-
-## [1.7.2] - 2027-01-01
-
-### Changed
-
-- **Share diagnostics is a setting of each box (D263).** It was one switch for all boxes. It is off for each box until you turn it on. The old switch does not count, because the box now keeps the last 10 connections of the device for 30 days. Turn the switch off, and the box deletes them. The box needs 1.7.2 too.
-- **The app sends the first numbers about the stream after six seconds (D263)**, and then each ten seconds.
-- **Phones and tablets: software decoding starts after about 5 seconds if the video hardware shows no picture (D263).** Before, it could take about 7 seconds.
-
-## [1.7.1] - 2027-01-01
-
-### Added
-
 - **More buttons and keys go to the source (D246).** Each app sends the back and forward buttons of a mouse, and F13 to F24. On phones and tablets, the keys of Japanese and Korean keyboards work too. On Android, the media keys do. The box needs 1.7.1, and *The source is: A computer* in its settings.
 - **Share device details with the box (D259).** An admin can then see what decodes the video on this device, and why. It is off by default, and its text lists what goes out. With it, the app also sends numbers about the stream each ten seconds, and no picture (D262).
 - **Video decoding shows what decodes now, and why (D249).** Before, *Hardware* stayed selected after a fault, and nothing said that software did the work.
-
-### Changed
-
-- **Phones and tablets: the menu of an open box fits on one screen (D257).** *More* now has tiles for the actions, and one line for each setting with its value. All functions and names stay.
-
-### Fixed
-
-- **The sound no longer breaks about once a minute (D256).** This is for all apps. The desktop app also cut the sound for each late packet.
-- **Android: the mouse works when you use the device over VNC (D255).** With the relative mouse type, the app captured the mouse, and the button to release control was out of reach. Turn off *Capture the mouse* in *Mouse type*, or press Ctrl+Alt+M.
-- **Android: the video hardware works on FydeOS and similar systems (D249).** It showed no picture there, and the app changed to software. Now the app takes the pictures from memory.
-- **The list *On this network* finds boxes on FydeOS and similar systems (D250).**
-
-## [1.7.0] - 2026-12-31
-
-This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1. The newest are first. Text that names 1.6.0 means 1.6.1.
-
-### Added
-
 - **An app for iPhone and iPad (D231).** It has the screens and the functions of the Android app, for iOS and iPadOS 18 and later. You build it on a Mac with Xcode, because Apple lets only signed apps start: [docs/IOS.md](docs/IOS.md).
 - **Android: the app plays the sound of the box.** Each box keeps its own volume and mute. They are in *More → Sound* while its stream is open. In landscape and in full screen, a speaker button mutes the box.
   - A call pauses the sound. It comes back after the call.
@@ -105,6 +57,10 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1
 
 ### Changed
 
+- **Share diagnostics is a setting of each box (D263).** It was one switch for all boxes. It is off for each box until you turn it on. The old switch does not count, because the box now keeps the last 10 connections of the device for 30 days. Turn the switch off, and the box deletes them. The box needs 1.7.2 too.
+- **The app sends the first numbers about the stream after six seconds (D263)**, and then each ten seconds.
+- **Phones and tablets: software decoding starts after about 5 seconds if the video hardware shows no picture (D263).** Before, it could take about 7 seconds.
+- **Phones and tablets: the menu of an open box fits on one screen (D257).** *More* now has tiles for the actions, and one line for each setting with its value. All functions and names stay.
 - **Android: the app asks for the permission to install its updates (D243).** *Install updates* is on the page of the first start and in *Settings → Permissions*. After you allow it, a waiting update continues by itself.
 - **The texts about the pairing code say where it comes from.** The admin page of the box makes the code, and each app only takes it.
 - **Desktop: a recording is one video file (`.mkv`) with picture and sound.** VLC and other players open it with a double-click. Before, the picture was a raw `.h264` file that VLC did not play, and the sound was in a second file. Where the source has no sound, the file has silence, so that each player starts at the first picture (D230).
@@ -124,6 +80,17 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1
 
 ### Fixed
 
+- **Desktop: the report of the stream has the time to decode a picture (D269).** It was always 0.
+- **The names of the mouse types say when to use each one.** *Relative* works with almost any source. *Absolute* is the best one for a computer. The old name said that *Relative* is for DVRs.
+- **Android app: the bar in full screen has light icons in the dark theme (D268).** They were black on a dark bar.
+- **Desktop: the status bar is easy to read in the light theme (D268).** The dots and the text for an unencrypted link were too pale.
+- **Android app: you can drag with a touchpad on FydeOS (D264).** Some touchpads name the button only in the press. Others name it only in the movement. The app then released the button at the first movement, or turned the wheel. Now the button stays down until you release it.
+- **Android app: the video hardware of more devices works (D265).** Some decoders refused to start, because the app asked them for a low delay. The app then used software. Now it asks again with fewer settings. A tablet with a Spreadtrum chip reported this fault. If a device has more than one video hardware, each one gets its turn before the software.
+- **Android app: the first drag after *Take control* works with the relative mouse type (D264).** The app captured the mouse while the button was down. Now it captures the mouse after the click.
+- **The sound no longer breaks about once a minute (D256).** This is for all apps. The desktop app also cut the sound for each late packet.
+- **Android: the mouse works when you use the device over VNC (D255).** With the relative mouse type, the app captured the mouse, and the button to release control was out of reach. Turn off *Capture the mouse* in *Mouse type*, or press Ctrl+Alt+M.
+- **Android: the video hardware works on FydeOS and similar systems (D249).** It showed no picture there, and the app changed to software. Now the app takes the pictures from memory.
+- **The list *On this network* finds boxes on FydeOS and similar systems (D250).**
 - **Desktop: a click no longer ends control (D237).** With the relative mouse type, the hidden pointer could stand on *Release control*, and a click for the source pressed it. The mouse now belongs to the source only. **Ctrl+Alt+M** frees the pointer for the menus, and control stays.
 - **Android: a green picture with the video hardware (D234, D244).** On some devices, such as computers with FydeOS, *Hardware* showed green and magenta colours and reported no error. The app now compares the colours with the stream. If they are wrong, it reads the pictures from the video hardware and draws them itself. If that does not help, it changes to software and says so.
 - **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.

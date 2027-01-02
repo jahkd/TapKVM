@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the scripts that source this file use its variables
-# What scripts/release-check.sh, release-github.sh and release-macos.sh share, on top of the
-# functions of scripts/release.sh. Sourced only. It reads GitHub and changes nothing there.
+# What scripts/release-check.sh, release-github.sh, release-macos.sh, release-here.sh and
+# update-device.sh share, on top of the functions of scripts/release.sh. Sourced only. It reads GitHub and changes nothing there.
 #
 # No secret goes to the output, to a log file or to the arguments of a program: gh keeps its own
 # login, `cargo xtask` reads the key from its file, and these scripts ask for names only.
@@ -23,9 +23,9 @@ need_gh() {
 }
 need_clean_tree() { [ -z "$(git status --porcelain)" ] || die "there are changes without a commit: commit or stash them first"; }
 
-# A Mac for the disk image: an SSH name or <user>@<host>, never an option of ssh.
+# A Mac for the disk image, or a device: an SSH name or <user>@<host>, never an option of ssh.
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15)
-need_host() { [[ "${1:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || die "name the Mac: <user>@<host>"; }
+need_host() { [[ "${1:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || die "name the computer: <user>@<host>"; }
 # shellcheck disable=SC2029  # the values are for the command line of the Mac
 on_mac() { local h=$1; shift; ssh "${SSH_OPTS[@]}" "$h" "$@"; }
 

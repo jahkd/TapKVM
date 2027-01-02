@@ -123,7 +123,9 @@ list of commands for each kind, and a table that tells how to get each secret.
 - `scripts/release.sh`: the version, the changelog, the tag, the joint release, publish.
 - `scripts/release-check.sh`: the checks of CI on this PC, before the tag.
 - `scripts/release-github.sh`: push `main` and the tag, wait for the builds, check the draft.
-- `scripts/release-macos.sh`: the disk image on a Mac, only if GitHub made none.
+- `scripts/release-macos.sh`: the tests of the clients on a Mac, and the disk image.
+- `scripts/release-here.sh`: all steps of a release that this PC and a Mac build.
+- `scripts/update-device.sh`: the public server on a box, and the firmware of its Pico.
 
 ## 5. Coding agents
 

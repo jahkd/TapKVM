@@ -102,15 +102,39 @@ scripts/release.sh publish joint                 # it is "Latest" now
 
 After each kind of release, do the steps in [After a release](#after-a-release).
 
+### A release that this PC and a Mac build (D276)
+
+GitHub needs some hours for all its builds. This way takes only three files from GitHub: the two setup programs for Windows and the signed Android app. This PC and a Mac build the other files. The owner decides which way a release takes.
+
+```bash
+scripts/release.sh bump server X.Y.Z --no-tag
+scripts/release.sh bump client X.Y.Z --no-tag
+scripts/release-here.sh full --mac <user>@<host>             # it stops at the good drafts
+# test the files of the drafts, then the same command again:
+scripts/release-here.sh full --mac <user>@<host> --publish --device <user>@<box>
+```
+
+- One script does all steps, from the tests on the Mac to the joint release. `server` and `client` make only that part.
+- The tests of the clients run on the Mac before something goes to GitHub.
+- **After a fault,** correct the cause and start the same command again. The steps that ended well do not run again. Each step has a log in `~/.cache/tapkvm/logs/release-here-<kind>-<version>/`.
+- A correction in the code is a new commit. If the tags are at GitHub already, it needs a new version.
+- When its three files are ready, the script stops the builds of the tags at GitHub. They show "cancelled" there.
+- Nothing is public without `--publish`. A new or a missing file in a draft stops the script. If the difference is correct, add `--accept-files`.
+- No file of such a release has build provenance. The signed lists give the proof.
+- `--device` installs the public server on a box with `scripts/update-device.sh`. You can also start that script alone. It checks the signature, installs the package, and waits for the server. Then it updates a connected Pico over the serial wires.
+
 ### Which command changes something
 
 | Command | What it changes |
 |---|---|
-| `scripts/release-check.sh`, `scripts/release-github.sh alerts`, `wait`, `check-draft`, `secrets` | Nothing at GitHub |
+| `scripts/release-check.sh`, `scripts/release-macos.sh`, `scripts/release-github.sh alerts`, `wait`, `check-draft`, `secrets` | Nothing at GitHub |
 | `scripts/release.sh bump`, `tag` | Commits and tags on this PC. They push nothing |
 | `scripts/release-github.sh push-main`, `push-tag` | They push main or a tag. The pre-push hook does the full gate first |
 | `scripts/release-github.sh make-draft`, `scripts/release.sh joint` | They make a draft. Only people who can write to the repository see it, and no device does |
+| `scripts/release-github.sh take-files`, `stop-build` | They stop the builds of a tag at GitHub |
 | `scripts/release.sh publish` | It makes a draft public |
+| `scripts/release-here.sh` | All of the above. It publishes only with `--publish` |
+| `scripts/update-device.sh` | The server on that device, and the firmware of its Pico |
 
 No script deletes a release or a tag.
 
@@ -163,7 +187,7 @@ If step 3 fails because a fixture is missing, the gate fails too. Do not remove 
 - **The result:** one line for each step, and a log file for each step in `~/.cache/tapkvm/logs/`. The exit status is 0 only if all steps passed.
 - **The previous release** for the upgrade tests: the script downloads it from GitHub and checks its signature. To use a folder that you have, give `--prev <folder>`. It must have one amd64 `.deb` and one x86_64 `.rpm` for each part of the release, of an older version. The script does not check the signature of these files.
 - **After a correction:** `scripts/release-check.sh full --only build,packages,distros` does only these steps. A step that tests the files in `dist/prod/` refuses the build of another commit. The summary names the steps that did not run. Do the complete run again before the tag.
-- **What only GitHub can do** is in the summary: the tests on Windows, the client on Linux for ARM, and the app for macOS. On this PC, that code only compiles. If a change touches it, run `cargo test -p tapkvm-client` on a Mac or a Windows computer first.
+- **What only GitHub can do** is in the summary: the tests on Windows, the client on Linux for ARM, and the app for macOS. On this PC, that code only compiles. If a change touches it, run the tests on a Mac before the tag: `scripts/release-macos.sh test <user>@<host>`. For Windows, run `cargo test -p tapkvm-client` on such a computer.
 - **The list of steps:** `scripts/release-check.sh --list`. If a job in `.github/workflows/ci.yml` has no step there, the gate fails.
 - **Programs:** Docker, qemu, cargo-deny and cargo-llvm-cov (`scripts/bootstrap.sh --with-deny --with-coverage`), and cargo-fuzz. The script names a program that is missing.
 
@@ -294,7 +318,7 @@ If you make a part again while the joint release is a draft, make the joint rele
 
 1. **Notes.** Update the numbers in `README.md` and `docs/TESTING.md` (tests, coverage). Update `docs/HANDOVER.md` (state and next steps), and write the day in `docs/devlog/`. Remove the lines in `scripts/lib/test-exceptions.txt`.
 2. **Push the notes:** `scripts/release-github.sh push-main`.
-3. **Update the devices.** They find the release with *System → Maintenance → Update TapKVM*, and the apps with their own update. For a device from the PC, use `scripts/deploy-pi.sh`. Then check it with `scripts/pi-smoke.sh <user>@<host>`.
+3. **Update the devices.** They find the release with *System → Maintenance → Update TapKVM*, and the apps with their own update. For a device from the PC, use `scripts/update-device.sh <user>@<host>`: it installs the public release and updates a connected Pico. Then check it with `scripts/pi-smoke.sh <user>@<host>`.
 4. **Free space.** `scripts/clean-stale.sh --after-release` lists what the release left on this PC, and deletes nothing. `scripts/clean-stale.sh --after-release --delete` deletes the things on that list. It deletes nothing while a build or a test runs. A folder in which a process has a file open stays.
 
 The list has only things of TapKVM, each with its name. These are the downloads of releases, the build folders, `dist/`, and the Docker images and volumes that the scripts made. The toolchains, the tools and all other projects stay. Do not use `docker prune`: it also takes the images of other projects.

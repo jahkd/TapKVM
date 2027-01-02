@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2027-01-02 (D1–D275, server release 1.8.0, client release 1.8.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2027-01-02 (D1–D276, server release 1.8.0, client release 1.8.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -77,7 +77,7 @@
 - **1.7.1 (D245–D262), 2027-01-01:** the server, the clients and the joint release. The box updates a Pico over the serial wires, and a Pico runs only signed firmware. The remote mouse, the sound and the setup hotspot work with more sources and phones. The apps find boxes and use the video hardware on FydeOS.
 - **1.7.0 (D224–D244), 2027-01-01:** the server, the clients and the joint release. The admin page is a Vue project now, and apt and dnf follow each update package. The Android app plays the sound of the box. It takes snapshots and records, and a page shows its permissions. It has the functions of the desktop client. A recording of the apps is one video file. An app for iPhone and iPad uses the same engine, and it builds from the source. The clients keep their layout with large text. The Android app corrects wrong colours of the video hardware (D244). GitHub gave no macOS runner, so a MacBook built the disk image from the tag. The two changelogs have the summary.
 - **1.6.1 (D214–D223), 2026-12-30:** the server, the clients and the joint release. The two changelogs have the summary. The tags of 1.6.0 never had a public release, so 1.6.1 has all its changes. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag.
-- **Published on GitHub:** 1.7.3 as `v1.7.3` ("Latest"), `server-v1.7.3` and `client-v1.7.3`. Before it: 1.7.2, 1.7.1 and 1.7.0, each with the same three tags. The owner removed the older releases and tags: those before 1.3.0 on 2026-12-23, 1.3.x on 2026-12-27, and 1.4.0 to 1.6.1 on 2027-01-01. Their commits are in `main`. Their changes are in the section 1.7.0 of each changelog.
+- **Published on GitHub:** 1.8.0 as `v1.8.0` ("Latest"), `server-v1.8.0` and `client-v1.8.0`. The owner removed the older releases and tags. Those before 1.4.0 went in December 2026, 1.4.0 to 1.6.1 on 2027-01-01, and 1.7.0 to 1.7.3 on 2027-01-02. Their commits are in `main`. Their changes are in the section 1.8.0 of each changelog.
 
 **Verification so far:**
 - **2651 Rust tests** in 1.7.1 (1858 server, 394 client, 65 remote access, 201 engine of the phone apps, 1 Android library, 6 iOS library, 59 protocol, 9 keyboard-bridge protocol, 25 update packages, 33 tooling). The admin page has its own 224 tests in `portal/`. They replace part of the Rust tests of the old page. The Android app has 190 tests on the PC and 55 on Android 13 and 15. The iOS app has 69 tests for the simulator. These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of seven releases from 1.0.0 to 1.7.0, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
@@ -154,7 +154,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Video above 1080p30 and the second stream. The next step is a real capture card with 1080p60 or 4K, and an RK3588 board.
   - The video hardware in the apps (D215). The next step is a Windows computer and phones from different makers. If the picture is right there, change `HARDWARE_ON_WINDOWS` or `AUTOMATIC_USES_HARDWARE`, and the documents that name the default.
   - The delay from the encoder to the viewer is one picture, because the server hands a picture on when the next one starts. An access unit delimiter can remove this.
-  - The release scripts for each kind of release (D214). `scripts/release-macos.sh` is for a release without a disk image from GitHub.
+  - The release scripts for each kind of release (D214), and one script for a release that the PC and a Mac build (D276). `scripts/release-macos.sh` is for a release without a disk image from GitHub.
 - **In 1.5.0 (D200–D209), with the next step for each:**
   - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
   - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.
@@ -267,7 +267,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D275).
+- Why: `docs/DECISIONS.md` (D1–D276).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

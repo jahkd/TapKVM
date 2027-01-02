@@ -2,7 +2,7 @@
 //! with a stand-in for the graphics chip. No real graphics chip.
 
 use super::rows::packed;
-use super::worker::{Chip, Link, MOST_CHIPS, Pipes, open_with, pipes_of, serve};
+use super::worker::{Chip, Link, MOST_CHIPS, Pipes, WAYS, open_with, pipes_of, serve};
 use super::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -318,6 +318,9 @@ fn the_first_graphics_chip_that_passes_the_test_is_used() {
 
 #[test]
 fn the_second_way_is_tried_when_the_first_has_no_good_chip() {
+    // macOS has one way only, VideoToolbox: nothing after it is asked.
+    let second = WAYS.len() > 1;
+    assert_eq!(second, !cfg!(target_os = "macos"));
     // A driver without the first way, one that fails there, and one with wrong pictures there.
     let first: [fn() -> std::io::Result<Pipes>; 3] =
         [|| stand_in(None), || stand_in(Some(Err("no library".into()))), || stand_in(Some(Ok((Fault::WrongPicture, 0))))];
@@ -331,8 +334,13 @@ fn the_second_way_is_tried_when_the_first_has_no_good_chip() {
                 _ => stand_in(None),
             }
         };
-        assert!(open_with(&spawn, (320, 240)).is_ok());
-        assert_eq!(asked.lock().unwrap().last(), Some(&MOST_CHIPS), "the first chip of the second way");
+        assert_eq!(open_with(&spawn, (320, 240)).is_ok(), second);
+        let asked = asked.lock().unwrap();
+        if second {
+            assert_eq!(asked.last(), Some(&MOST_CHIPS), "the first chip of the second way");
+        } else {
+            assert!(asked.iter().all(|n| *n < MOST_CHIPS), "{asked:?}");
+        }
     }
     // The reasons of both ways are there.
     let e = open_with(
@@ -346,7 +354,7 @@ fn the_second_way_is_tried_when_the_first_has_no_good_chip() {
         (320, 240),
     );
     let e = e.err().unwrap();
-    assert!(e.contains("one") && e.contains("two"), "{e}");
+    assert!(e.contains("one") && e.contains("two") == second, "{e}");
 }
 
 #[test]

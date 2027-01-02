@@ -210,15 +210,25 @@ fn the_copy_of_the_old_database_goes_after_a_month() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// The tests above must know the last release. Its files: `fixtures/make.py <version>`.
+/// The tests above must know the last release. Its files: `fixtures/make.py <version>`. The
+/// changelog names it. If the changes of the older releases are in the section of this version,
+/// it is the newest release with a fixture.
 #[test]
 fn the_fixtures_have_the_last_release() {
     let log = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG-server.md")).unwrap();
-    let last = log
+    let number = |v: &str| v.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    let own = number(env!("CARGO_PKG_VERSION"));
+    let named = log
         .lines()
         .filter_map(|l| l.strip_prefix("## [")?.split(']').next())
         .find(|v| *v != "Unreleased" && *v != env!("CARGO_PKG_VERSION"))
-        .unwrap();
+        .map(str::to_string);
+    let newest = || {
+        let fixtures = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures")).unwrap();
+        let names = fixtures.map(|e| e.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| number(n).is_some() && number(n) < own).max_by_key(|n| number(n)).unwrap()
+    };
+    let last = named.unwrap_or_else(newest);
     assert_eq!(LAST_RELEASE, last, "run fixtures/make.py {last}, then change LAST_RELEASE");
 }
 
