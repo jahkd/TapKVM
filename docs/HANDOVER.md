@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2027-01-02 (D1–D269, server release 1.7.3, client release 1.7.3: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2027-01-02 (D1–D274, server release 1.7.3, client release 1.7.3: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -71,6 +71,7 @@
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
+- **1.8.0 (D269–D274), 2027-01-02:** the server, the clients and the joint release. The client for computers uses the video hardware of many more graphics chips, with Direct3D 11 on Windows and VA-API on Linux. The admin page names the graphics chips of the box.
 - **1.7.3 (D264–D268), 2027-01-02:** the server, the clients and the joint release. The admin page sets how many can watch. In the Android app, a drag with a touchpad works on FydeOS, and the video hardware of more devices starts. The desktop client has *Video decoding* in its *View* menu. Each app tests that its texts and icons stand out. The files were built as for 1.7.2.
 - **1.7.2 (D263), 2027-01-01:** the server, the clients and the joint release. The box keeps the diagnostics of a device that allows it, and each box has its own switch. The first report comes sooner, and so does the change to software on phones. The files were built on the PC and the Mac of the owner. Only the Android app and the setup programs for Windows are from GitHub. Thus the files have no build provenance, and the signed lists give the proof.
 - **1.7.1 (D245–D262), 2027-01-01:** the server, the clients and the joint release. The box updates a Pico over the serial wires, and a Pico runs only signed firmware. The remote mouse, the sound and the setup hotspot work with more sources and phones. The apps find boxes and use the video hardware on FydeOS.
@@ -107,8 +108,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.1.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
-- **In 1.8.0 (D269), with the next step for each:**
+- **In 1.8.0 (D269–D274), with the next step for each:**
+  - The Arduino sketch is a file of the server release. If GitHub makes the server release again, add `*.ino` to the files of `release-server` in `ci.yml`.
+  - The client on an ARM board with Linux can use the decoder of the board through V4L2. No board ran it yet. Use a board whose driver reads the stream itself, for example a Raspberry Pi 4. Select *Hardware* and open a box. Boards whose driver needs each part of the stream by itself, such as Rockchip with the kernel of kernel.org, decode in software.
   - Direct3D 11 in the client for Windows needs a PC with Windows and a graphics chip. Select *Hardware*, open a box, and read the stream report on the box.
+  - On an iPad, the app captures a real mouse (D274). Do the test with an iPad, a mouse and a keyboard: each button, the wheel, Ctrl+Alt+M and Ctrl+Alt+R.
+  - Remote access does not start on a kernel that cannot block addresses (D270). A container test shows it. If a board maker's kernel is in this group, name the board in `docs/BOARDS.md`.
   - VA-API of Intel needs a PC with Intel graphics and Linux, for the client and for the server. AMD and NVIDIA passed here.
 - **In 1.7.3 (D264–D268), with the next step for each:**
   - Drag with a touchpad in the Android app: do it on a Chromebook with FydeOS.
@@ -262,7 +267,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D269).
+- Why: `docs/DECISIONS.md` (D1–D274).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

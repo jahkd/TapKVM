@@ -12,11 +12,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 
 - **Desktop: the video hardware of many more computers works (D269).** Before, the app needed a driver with Vulkan Video. Now it also uses the decoder of Windows (Direct3D 11), and VA-API on Linux. This covers Intel from the 6th generation and the small N and J chips. It also covers AMD processors with graphics, Radeon RX 400 and later, and GeForce GTX 10 and later. [The list](docs/CLIENT.md) has the details. On Windows, select *Hardware* in *Video decoding*.
+- **Desktop on ARM boards with Linux: the video decoder of the board (D269).** The app uses it through V4L2 if no Vulkan Video or VA-API is there. As for each chip, it must decode the test pictures exactly.
+- **iPad: the app captures a real mouse with the mouse type *Relative* (D274).** Click the picture. Ctrl+Alt+M frees the mouse.
+- Desktop: with `RUST_LOG=info`, the app writes each connection, and why it ended.
 - **Desktop: the shared details name the graphics chips of the computer (D269).** They go out only if *Share diagnostics with this box* is on.
 
 ### Fixed
 
 - **Desktop: the report of the stream has the time to decode a picture (D269).** It was always 0.
+- **The names of the mouse types say when to use each one.** *Relative* works with almost any source. *Absolute* is the best one for a computer. The old name said that *Relative* is for DVRs.
 
 ## [1.7.3] - 2027-01-01
 

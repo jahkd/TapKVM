@@ -222,6 +222,16 @@ fn render(rows: &[Row]) -> String {
     for r in rows {
         s.push_str(&format!("| {} | `{}` | {} | {} | {} | `{}` |\n", r.method, r.path, r.access, r.elevated, r.also, r.handler));
     }
+    s.push_str("\n## Built-in groups\n\nAn administrator can make more groups. *Elevated*: see above.\n\n| Permission | What it allows | Elevated |");
+    let groups = crate::perm::BUILTINS;
+    groups.iter().for_each(|g| s.push_str(&format!(" {} |", g.name)));
+    s.push_str(&format!("\n|{}\n", "---|".repeat(3 + groups.len())));
+    for p in Perm::ALL {
+        let i = p.info();
+        s.push_str(&format!("| {} | {} | {} |", i.key, i.label, if i.elevation { "yes" } else { "" }));
+        groups.iter().for_each(|g| s.push_str(if crate::perm::builtin_perms(g.id).contains(&p) { " yes |" } else { "  |" }));
+        s.push('\n');
+    }
     s.push_str("\n## Checked outside the REST API\n\n| Permission | Where |\n|---|---|\n");
     for (p, w) in OUTSIDE_REST {
         s.push_str(&format!("| {} | {w} |\n", p.key()));

@@ -4,13 +4,16 @@ import { api, post } from '@/lib/api'
 import { guard } from '@/lib/guard'
 import { bellOpen, loadNotices, notices, scheduleNotices } from '@/lib/notices'
 import { fromOldLink } from '@/lib/pages'
+import { usePaging } from '@/lib/paging'
 import { noticeView } from '@/lib/pure.js'
 import { clock } from '@/lib/status'
 import ModalDialog from './ModalDialog.vue'
+import PageBar from './PageBar.vue'
 
 const emit = defineEmits<{ close: [] }>()
 const TONE: Record<string, string> = { good: 'ok', bad: 'err', warn: 'warn' }
-const rows = computed(() => notices.value.map((n) => ({
+const pages = usePaging(() => notices.value, { size: 25 })
+const rows = computed(() => pages.rows.map((n) => ({
   n, v: noticeView(n, clock.value), to: n.link ? (fromOldLink('/', n.link) ?? n.link) : '',
 })))
 
@@ -53,5 +56,6 @@ onUnmounted(() => { bellOpen.value = false; void loadNotices() })
         </div>
       </div>
     </div>
+    <PageBar id="bell-pages" :p="pages" back="Newer" forward="Older" />
   </ModalDialog>
 </template>

@@ -9,8 +9,8 @@ import Files from './files.vue'
 
 const entry = (name: string, kind = 'file') => ({ name, kind, size: 5, mtime: 1, mode: '0644', owner: 'root' })
 const answers = {
-  'GET /api/files/list?path=%2F': { path: '/', entries: [entry('etc', 'dir'), entry('a.txt'), entry('x.bin')] },
-  'GET /api/files/list?path=%2Fetc': { path: '/etc', entries: [] },
+  'GET /api/files/list?path=%2F&offset=0&limit=100': { path: '/', entries: [entry('etc', 'dir'), entry('a.txt'), entry('x.bin')] },
+  'GET /api/files/list?path=%2Fetc&offset=0&limit=100': { path: '/etc', entries: [] },
 }
 let w: VueWrapper
 let upload: MockInstance<typeof files.upload>
@@ -31,11 +31,11 @@ async function pick(...names: string[]) {
 const sentTo = () => upload.mock.calls.map((c) => c[0])
 
 it('says how to go on after the question for the code was closed', async () => {
-  const box = fakeBox({ 'GET /api/files/list?path=%2F': () => { throw new Error('cancelled') } }, ['files.read'])
+  const box = fakeBox({ 'GET /api/files/list?path=%2F&offset=0&limit=100': () => { throw new Error('cancelled') } }, ['files.read'])
   w = await openPage(Files)
   expect(w.get('#fm-table').text()).not.toContain('Loading')
   expect(w.get('#fm-table').text()).toContain('locked')
-  box.answers['GET /api/files/list?path=%2F'] = answers['GET /api/files/list?path=%2F']
+  box.answers['GET /api/files/list?path=%2F&offset=0&limit=100'] = answers['GET /api/files/list?path=%2F&offset=0&limit=100']
   await w.get('#fm-refresh').trigger('click')
   await flushPromises()
   expect(w.get('#fm-table').text()).toContain('a.txt')
@@ -76,9 +76,9 @@ it('shows no change to an account that may only read', async () => {
 
 it('shows the folder of the newest click, whichever answer comes last', async () => {
   let late: (r: Response) => void = () => {}
-  const first = answers['GET /api/files/list?path=%2F']
+  const first = answers['GET /api/files/list?path=%2F&offset=0&limit=100']
   const two = { ...first, entries: [entry('slow', 'dir'), entry('etc', 'dir')] }
-  fakeBox({ ...answers, 'GET /api/files/list?path=%2F': two, 'GET /api/files/list?path=%2Fslow': () => new Promise((resolve) => { late = resolve }) }, ['files.read'])
+  fakeBox({ ...answers, 'GET /api/files/list?path=%2F&offset=0&limit=100': two, 'GET /api/files/list?path=%2Fslow&offset=0&limit=100': () => new Promise((resolve) => { late = resolve }) }, ['files.read'])
   w = await openPage(Files)
   const click = (name: string) => w.findAll('tbody tr').find((r) => r.text().includes(name))!.trigger('click')
   await click('slow')
@@ -87,4 +87,19 @@ it('shows the folder of the newest click, whichever answer comes last', async ()
   late(new Response(JSON.stringify({ path: '/slow', entries: [entry('late.txt')] })))
   await flushPromises()
   expect(w.text()).not.toContain('late.txt')
+})
+
+it('asks the box for the next page of a big folder, and a new folder starts at its first page', async () => {
+  const many = (from: number, n: number) => ({ path: '/', offset: from, total: 150, entries: [entry('etc', 'dir'), ...Array.from({ length: n - 1 }, (_, i) => entry(`f${from + i}`))] })
+  const box = fakeBox({ ...answers, 'GET /api/files/list?path=%2F&offset=0&limit=100': many(0, 100), 'GET /api/files/list?path=%2F&offset=100&limit=100': many(100, 50) }, ['files.read'])
+  w = await openPage(Files)
+  expect(w.get('#fm-pages [role=status]').text()).toBe('1–100 of 150')
+  await w.get('#fm-pages .page-next').trigger('click'); await flushPromises()
+  expect(w.get('#fm-pages [role=status]').text()).toBe('101–150 of 150')
+  expect(w.text()).toContain('f100')
+  await w.get('#fm-refresh').trigger('click'); await flushPromises()
+  expect(box.sent.at(-1)!.what).toBe('GET /api/files/list?path=%2F&offset=100&limit=100')
+  await w.findAll('tbody tr').find((r) => r.text().includes('etc'))!.trigger('click'); await flushPromises()
+  expect(box.sent.at(-1)!.what).toBe('GET /api/files/list?path=%2Fetc&offset=0&limit=100')
+  expect(w.find('#fm-pages').exists()).toBe(false)
 })

@@ -202,12 +202,13 @@ The change starts at the next keyframe, about one second later, also while a str
 |---|---|---|
 | Linux, x86-64 or 64-bit ARM | a graphics driver with Vulkan Video for H.264. Without it, a VA-API driver | *Vulkan Video* or *VA-API* |
 | Linux, other processors | a VA-API driver | *VA-API* |
+| ARM board with 64-bit Linux | without the two above, a V4L2 driver that reads the H.264 stream itself and gives NV12, such as `bcm2835-codec` or `venus` | *V4L2* |
 | Windows, x64 or ARM | a graphics driver with Vulkan Video for H.264. Without it, each driver that gives its video decoder to Windows | *Vulkan Video* or *Direct3D 11* |
 | Mac with Apple Silicon | macOS 11 or newer. The decoder (VideoToolbox) is a part of macOS | *VideoToolbox* |
 
-TapKVM does not install drivers. Without a good driver, the client decodes in software. To see what the driver has on Linux, run `vulkaninfo | grep VK_KHR_video_decode_h264` or `vainfo | grep H264`.
+TapKVM does not install drivers. Without a good driver, the client decodes in software. To see what the driver has on Linux, run `vulkaninfo | grep VK_KHR_video_decode_h264` or `vainfo | grep H264`. On an ARM board, run `v4l2-ctl --list-devices`.
 
-**Graphics chips with an H.264 decoder (D269).** The list is from the documents of the makers and of the Linux drivers. It starts with the chips of 2015. TapKVM has no list of chips in its code: each chip that passes the test is used, also an older or a newer one.
+**Graphics chips with an H.264 decoder (D269).** The list is from the documents of the makers and of the Linux drivers. It starts with the chips of 2015. TapKVM has no list of chips in its code. The app uses each chip that passes the test, also an older or a newer one.
 
 | Maker | Chips | VA-API driver on Linux |
 |---|---|---|
@@ -218,7 +219,29 @@ TapKVM does not install drivers. Without a good driver, the client decodes in so
 | AMD Radeon cards | RX 400, RX 500, Vega, Radeon VII, and RX 5000 to RX 9000 | the same |
 | NVIDIA GeForce, and the professional cards of the same years | GTX 10 series (Pascal), GTX 16 series, and all RTX | `nvidia-vaapi-driver`. The driver from NVIDIA also has Vulkan Video |
 
-- **No video decoder:** the GeForce MX110 to MX350 of laptops have none, or only in some models. The laptop then uses the graphics of its processor.
+**Each generation (D269).** *Source* means that the source or the documents of the driver name it. *Expected* means that the generations before and after it have the decoder, and that the list has no document for it.
+
+| Maker | Generations | Basis |
+|---|---|---|
+| Intel Core | 6th (Skylake), 7th, 8th, 9th, 10th (Comet Lake and Ice Lake), 11th (Tiger Lake and Rocket Lake), 12th, 13th, 14th | Source |
+| Intel Core Ultra | Series 1 (Meteor Lake), Series 2 (Lunar Lake), Series 3 (Panther Lake), Nova Lake | Source |
+| Intel Core Ultra | Series 2 for desktops and large laptops (Arrow Lake) | Expected |
+| Intel small chips | Apollo Lake, Gemini Lake, Jasper Lake, Elkhart Lake, Alder Lake-N | Source |
+| Intel small chips | Twin Lake, the successor of Alder Lake-N | Expected |
+| Intel Arc | A series (Alchemist), B series (Battlemage) | Source |
+| AMD processors with graphics | Carrizo, Stoney Ridge, and Ryzen with graphics of the series 2000 to 9000, Ryzen AI 300 and 400, Ryzen AI Max, Steam Deck | Source |
+| AMD processors with graphics | Bristol Ridge, between Carrizo and Stoney Ridge | Expected |
+| AMD Radeon | RX 400, RX 500, Vega, Radeon VII, RX 5000, RX 6000, RX 7000, RX 9000 | Source |
+| NVIDIA | GTX 10 (Pascal), Titan V (Volta), GTX 16 and RTX 20 (Turing), RTX 30 (Ampere), RTX 40 (Ada), RTX 50 (Blackwell) | Source |
+| NVIDIA for professionals | Quadro P, GP100, GV100, T400 to T2000, Quadro RTX, RTX A, RTX Ada, RTX PRO Blackwell | Source |
+| NVIDIA for data centres | Tesla P4, P6, P40, P100, V100 and T4, A2 to A100, L4, L40, L40S, H100, B200, B300 | Source |
+| NVIDIA for data centres | L20, H200, GH200, B100 | Expected |
+| All three | newer generations | Expected. The test at the start decides |
+
+- **Processors without graphics:** the Ryzen desktop processors before the 7000 series have graphics only with a *G* in the name. Intel processors with an *F* in the name have none. These computers use their graphics card.
+- **NVIDIA:** the source is the [support matrix of NVIDIA](https://developer.nvidia.com/video-encode-and-decode-gpu-support-matrix-new).
+- **Mini PCs with other chips:** an Intel processor with Radeon RX Vega M has the decoder of both makers. A Mac mini with Apple silicon uses VideoToolbox. On computers with Snapdragon or Zhaoxin processors and on ARM boards, the test at the start decides. Without a decoder that passes, the app decodes in software.
+- **No video decoder:** the GeForce MX150, MX330, MX350 and MX450 of laptops have none. The laptop then uses the graphics of its processor. The same is true for the small Radeon R5 M and R7 M chips of laptops that the Linux driver names Topaz.
 - **AMD on Windows:** the driver has Vulkan Video only for the newer Radeon chips. Windows gives the decoder of the others to the client.
 - **Fedora and openSUSE:** their own Mesa has no H.264. Install the package from RPM Fusion or Packman.
 

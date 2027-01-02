@@ -12,11 +12,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 
 - **The list of video encoders shows the name of each graphics chip (D269).** Before, it showed only numbers for a chip without an encoder. A Radeon that can only decode says so, and no longer asks you to install a package.
+- **The dashboard shows the state of the other pages (D273).** New cards: security checks, network protection, system health, keyboard and mouse, updates, backup, jobs, alerts, and the last changes. Each account sees only the cards of its permissions.
+- **Long lists of the admin page have pages (D272).** Examples are the log, the audit trail, files, accounts, devices, sessions, packages, backups, recordings, alerts and banned addresses. Short lists look as before. Folders and recordings also come from the server one page at a time, and the recordings no longer stop at 200.
+- **The texts of the permissions name the newer functions:** the firewall, remote access, the adapter firmware, network shares and stream reports. The rights did not change. [ACCESS.md](docs/ACCESS.md) has a table of the built-in groups. A live event does not move the rows of an older page.
+- **The sketch for Arduino boards is a file of the release.** It is `tapkvm-hid-bridge-1.8.0-arduino.ino`, with its version in the first line. Its rules did not change.
+- The log names each graphics chip with its driver, and says why a chip does not encode video. It also says why the listener of the unencrypted stream ended.
 - [A list of graphics chips](docs/HARDWARE.md) that encode for the server: cards, processors with graphics, mini PCs and thin clients.
 
 ### Fixed
 
 - `tapkvm-server admin device reports` prints "time not known" if an app did not measure the decoding. It printed 0.0 ms.
+- **If the system refuses the rules of the firewall, TapKVM warns you.** Before, the firewall showed as on, and only a debug line in the log had the reason. The page *Jobs* now shows how the last change of the rules ended.
+- The list of system updates stopped at 200 rows and did not say so.
+- The admin page said that it knows no video encoder in a graphics chip of another maker, also if its encoder worked.
+
+### Security
+
+- **TapKVM warns you if Cloudflare gives the tunnel a route that is not from TapKVM (D270).** The admin page shows the route, and the bell and the audit trail have it. The device blocks it in any case.
+- **On a new device, two protections from the security checks are on from the start (D271).** They are the kernel protections and the block of unused network protocols. `--no-security-tools` leaves them out. An update changes nothing on a device that has TapKVM already.
+- **Remote access starts only if the kernel blocks the tunnel from your network (D270).** The block existed before, but a kernel without the function for it (cgroup BPF) ignored it. The tunnel now checks the block before each start. Thus the tunnel cannot reach another device on your network, also if somebody takes over Cloudflare. The systems of Raspberry Pi, Debian, Ubuntu and Fedora have the function. On a kernel without it, remote access stops with this update, and the page says why.
 
 ## [1.7.3] - 2027-01-01
 

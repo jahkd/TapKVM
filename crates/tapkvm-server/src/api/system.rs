@@ -3,6 +3,7 @@
 //! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
 
 use super::*;
+use crate::page::Page;
 
 // --------------------------------------------------------------------- wifi
 
@@ -608,9 +609,9 @@ pub(crate) struct PathQ {
     overwrite: bool,
 }
 
-pub(crate) async fn files_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<PathQ>) -> R {
+pub(crate) async fn files_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<PathQ>, Query(page): Query<Page>) -> R {
     need(&app, &h, &m, Perm::FilesRead)?;
-    netd(&app, NetdRequest::ListDir { path: q.path }).await
+    netd(&app, NetdRequest::ListDir { path: q.path, page }).await
 }
 
 pub(crate) async fn files_download(

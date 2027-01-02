@@ -167,7 +167,7 @@ These items work:
   - Tap with three fingers: middle click.
   - Two fingers up or down: the wheel.
   - One finger that moves: drag.
-  - With the *Relative* mouse type (for DVRs), the picture is a touchpad. One finger
+  - With the *Relative* mouse type, the picture is a touchpad. One finger
     moves the pointer. To drag, tap, then touch again and move (D239). A long press
     and then a move is a drag too.
 - **The functions of the desktop client (D229)** are in *More*, with the same names:

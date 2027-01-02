@@ -594,8 +594,8 @@ impl TapKvmApp {
                         let may = k.you && v.tune.as_ref().is_some_and(|t| t.may_mouse);
                         ui.add_enabled_ui(may, |ui| {
                             for (m, l) in [
-                                ("absolute", "Absolute (lands where you point)"),
-                                ("relative", "Relative (like a plugged-in mouse, for DVRs)"),
+                                ("absolute", "Absolute (lands where you point, best for a computer)"),
+                                ("relative", "Relative (like a plugged-in mouse, for almost any source)"),
                             ] {
                                 if tick(ui, k.mode == m, l, &Action::MouseMode(m)) && k.mode != m {
                                     act = Some(Action::MouseMode(m));

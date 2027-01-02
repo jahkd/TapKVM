@@ -290,6 +290,8 @@ pub enum NetdRequest {
     // ---- File manager, whole filesystem as root (D22, D24)
     ListDir {
         path: String,
+        #[serde(default)]
+        page: crate::page::Page,
     },
     Mkdir {
         path: String,

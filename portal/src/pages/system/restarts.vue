@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, watchEffect } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import HintText from '@/components/HintText.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import PageForm from '@/components/PageForm.vue'
@@ -10,6 +11,7 @@ import { confirmDialog, toast } from '@/lib/dialogs'
 import { fmtTime } from '@/lib/format'
 import { guard } from '@/lib/guard'
 import type { LoadState } from '@/lib/load'
+import { usePaging } from '@/lib/paging'
 import { needrestartChip } from '@/lib/needrestart'
 import { can } from '@/lib/session'
 import { loadTools, notInstalled, tool, tools, toolsError, useTools } from '@/lib/tools'
@@ -29,6 +31,7 @@ onMounted(guard(async () => {
 }))
 
 const services = computed<any[]>(() => (t.value.installed && last.value?.services) || [])
+const pages = usePaging(() => services.value)
 const chip = computed<[string, string]>(() => {
   if (!tools.value) return ['…', '']
   if (!t.value.supported) return ['not available here', '']
@@ -79,8 +82,9 @@ async function saveMode() {
       <HintText>A running service keeps an old library until it restarts. needrestart (Lynis DEB-0831) lists those services.<template #more>Until then the update's fix is not in effect. TapKVM itself and the network (NetworkManager, wpa_supplicant…) are never restarted from here or automatically: restart the device for those.</template></HintText>
       <KeyValues id="nr-kv" class="mt-2" :rows="rows" />
       <DataTable id="nr-table" class="mt-2" :heads="['Service', '']" :count="services.length" :state="state" :error="toolsError" empty="No service needs a restart.">
-        <tr v-for="s in services" :key="s.name"><td class="font-mono">{{ s.name }}</td><td class="actions"><span v-if="s.protected" class="muted small">restart the device for this one</span><button v-else-if="can('system.manage')" class="btn btn-sm" type="button" :disabled="busy === s.name" @click="restart(s.name)">Restart</button></td></tr>
+        <tr v-for="s in pages.rows" :key="s.name"><td class="font-mono">{{ s.name }}</td><td class="actions"><span v-if="s.protected" class="muted small">restart the device for this one</span><button v-else-if="can('system.manage')" class="btn btn-sm" type="button" :disabled="busy === s.name" @click="restart(s.name)">Restart</button></td></tr>
       </DataTable>
+      <PageBar id="nr-pages" :p="pages" />
       <PageForm v-if="t.installed && can('system.manage')" id="nr-mode-form" class="row mt-3 flex-wrap" :submit="saveMode">
         <label class="flex items-center gap-2">After updates <select id="nr-mode" v-model="mode" class="field"><option value="l">only list services (recommended)</option><option value="a">restart them automatically</option></select></label>
         <button class="btn btn-sm" type="submit">Save</button>

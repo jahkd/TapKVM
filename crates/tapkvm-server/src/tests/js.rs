@@ -1368,6 +1368,13 @@ fn the_remote_access_form_follows_its_state() {
         ("{ enabled: false, task: null, helper: { configured: true } }", "warn|off, but the tunnel still has a token|true"),
         ("{ enabled: true, task: 7, helper: { configured: true, running: true, connected: true } }", "ok|connected|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: true } }", "ok|connected|true"),
+        // D270: a route from Cloudflare that is not from TapKVM comes before "connected".
+        (
+            "{ enabled: true, helper: { configured: true, running: true, connected: true, foreign_routes: ['ssh://localhost:22'] } }",
+            "err|unknown route from Cloudflare|true",
+        ),
+        ("{ enabled: true, helper: { configured: true, running: true, connected: true, foreign_routes: [] } }", "ok|connected|true"),
+        ("{ enabled: true, helper: { configured: true, running: true, connected: true, foreign_routes: null } }", "ok|connected|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: false } }", "warn|connecting|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: null } }", "|running|true"),
         ("{ enabled: true, helper: { configured: true, running: false, connected: false } }", "warn|not running|true"),

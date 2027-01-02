@@ -13,7 +13,7 @@ const answers = () => ({
   'GET /api/usb': { volumes: [] },
   'GET /api/shares': { shares: [] },
   'GET /api/backups': { backups: [backup('here.tapkvmbak'), backup('other.tapkvmbak', { this_device: false, recovery: true })], dir: '/x', recovery_set: false },
-  'GET /api/recording': { status: { active: false }, dir: '/mnt/tapkvm/nas/films', dir_ok: true, files: [] },
+  'GET /api/recording?offset=0&limit=50': { status: { active: false }, dir: '/mnt/tapkvm/nas/films', dir_ok: true, files: [] },
   'GET /api/session': { elevated_minutes: 5 },
   'POST /api/backups/restore': { token: 'tok', default_identity: 'keep', report: {} },
   'POST /api/backups/restore/apply': {},

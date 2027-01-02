@@ -25,6 +25,7 @@ Apple lets a device start only an app with a signature from a developer account.
 
 - iOS lets no app start by itself after a boot. To keep an iPad on TapKVM, use *Guided Access* in the iOS settings (*Accessibility*).
 - iOS updates the app. The app does not look for updates.
+- **The mouse of an iPad (D274):** with the mouse type *Relative*, click the picture to capture a real mouse. It needs a real keyboard: Ctrl+Alt+M frees the mouse, and Ctrl+Alt+R ends control. iPadOS permits it only if the app fills the screen. In a small window, the pointer stops at the edge.
 - iOS has one switch for the local network. When it is off, the list shows a card with a button to the iOS settings.
 
 ## Permissions

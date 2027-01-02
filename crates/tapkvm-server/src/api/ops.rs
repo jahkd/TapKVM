@@ -84,7 +84,12 @@ pub fn recording_dir(app: &App) -> PathBuf {
     }
 }
 
-pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+pub async fn recording_status(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::Query(page): axum::extract::Query<crate::page::Page>,
+) -> R {
     need(&app, &h, &m, Perm::DashboardView)?;
     let dir = recording_dir(&app);
     // A share that stopped answering must not hold a worker (item 4).
@@ -94,7 +99,8 @@ pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Me
         Ok((usable, list)) => (usable, list),
         Err(e) => (Err(e), vec![]),
     };
-    let files: Vec<Value> = list.into_iter().take(200).map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
+    let (total, rows) = (list.len(), page.of(list.len()));
+    let files: Vec<Value> = list[rows.clone()].iter().map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
     Ok(Json(json!({
         "status": *app.recorder.status.lock().unwrap(),
         "dir": dir.to_string_lossy(),
@@ -102,6 +108,8 @@ pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Me
         "dir_error": usable.err(),
         "ram_dir": crate::app::runtime_dir().join("recordings").to_string_lossy(),
         "files": files,
+        "offset": rows.start,
+        "total": total,
     })))
 }
 

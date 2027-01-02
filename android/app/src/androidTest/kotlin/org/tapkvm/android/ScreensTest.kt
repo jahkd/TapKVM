@@ -556,7 +556,7 @@ class ScreensTest {
         choose("Mouse type")
         rule.onNodeWithText("Capture the mouse").performScrollTo().assertIsOn().performClick().assertIsOff()
         rule.runOnIdle { assertTrue(!m.captureMouse) }
-        rule.onNodeWithText("Absolute (lands where you point)").performClick()
+        rule.onNodeWithText("Absolute (lands where you point, best for a computer)").performClick()
         rule.onNodeWithTag("confirm").performClick()
         choose("Power")
         rule.onNodeWithText("Press the power button…").performClick()

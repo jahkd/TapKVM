@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, shallowRef, watch } from 'vue'
+import BannedList from '@/components/BannedList.vue'
 import DataTable from '@/components/DataTable.vue'
 import HintText from '@/components/HintText.vue'
 import PageForm from '@/components/PageForm.vue'
@@ -65,7 +66,7 @@ async function save() {
       <p v-if="memory && memory < 1024" id="f2-mem" class="small mt-1">This device has {{ memory }} MB of memory. fail2ban keeps about 30–40 MB of it in use.</p>
       <p v-if="toolsError" class="muted small mt-2">Could not load this list: {{ toolsError }}</p>
       <DataTable v-if="t.supported" id="f2-table" class="mt-2" fold="mid" :heads="['Jail', 'Failed now / total', 'Banned now / total', 'Banned addresses']" :count="jails.length" :state="f2b.state.value" :error="f2b.error.value" empty="No jail is running.">
-        <tr v-for="j in jails" :key="j.name"><td class="font-mono">{{ j.name }}</td><td>{{ j.failed_now }} / {{ j.failed_total }}</td><td>{{ j.banned_now }} / {{ j.banned_total }}</td><td><div v-for="ip in j.banned" :key="ip"><span class="font-mono">{{ ip }}</span> <button v-if="manage" class="btn btn-sm" type="button" @click="unban(j.name, ip)">Unban</button></div><template v-if="!j.banned?.length">–</template></td></tr>
+        <tr v-for="j in jails" :key="j.name"><td class="font-mono">{{ j.name }}</td><td>{{ j.failed_now }} / {{ j.failed_total }}</td><td>{{ j.banned_now }} / {{ j.banned_total }}</td><td><BannedList :banned="j.banned" :manage="manage" @unban="unban(j.name, $event)" /></td></tr>
       </DataTable>
     </div>
     <div v-if="t.supported && r?.installed" id="f2-limits-card" class="card wide" data-section="limits">

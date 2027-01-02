@@ -771,7 +771,7 @@ pub fn paths() -> Vec<(String, Open)> {
     if let Some(client) = real_client() {
         // Both ways to the chips. The numbers of the second way start after those of the first.
         let mut n = 0;
-        while n < 2 * super::worker::MOST_CHIPS {
+        while n < 3 * super::worker::MOST_CHIPS {
             let client = client.clone();
             let open: Open = Box::new(move || open_with(&|k| if k == 0 { real_chip(&client, n) } else { stand_in(None) }, (1920, 1080)));
             match open() {
@@ -1148,4 +1148,194 @@ fn the_streams_of_our_encoders_are_understood() {
             assert!(p.slices.iter().all(|c| c.intra || !c.refs.is_empty()), "{}, picture {i}", s.name);
         }
     }
+}
+
+// ================================================================ the decoder of an ARM board (V4L2)
+
+use super::v4l2::{Device, Filled, Ready, Stateful};
+use std::collections::VecDeque;
+
+/// What the stand-in for the kernel does wrong.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Trouble {
+    None,
+    /// A picture of the access unit before comes first.
+    Late,
+    Bad,
+    Silent,
+    /// It never gives an input buffer back.
+    Full,
+    ChangesAgain,
+    NoFormat,
+}
+
+/// It has the rules of the kernel: two buffers for each side, and a picture only after the size is known.
+struct Board {
+    trouble: Trouble,
+    dec: openh264::decoder::Decoder,
+    input: [bool; 2],
+    /// Access units that wait until the picture buffers are there.
+    waiting: VecDeque<(usize, u32, Vec<u8>)>,
+    output: Option<[bool; 2]>,
+    pictures: std::collections::HashMap<usize, Vec<u8>>,
+    told: bool,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Board {
+    fn new(trouble: Trouble) -> (Self, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(vec![]));
+        let dec = openh264::decoder::Decoder::new().unwrap();
+        let b = Self {
+            trouble,
+            dec,
+            input: [false; 2],
+            waiting: VecDeque::new(),
+            output: None,
+            pictures: Default::default(),
+            told: false,
+            log: log.clone(),
+        };
+        (b, log)
+    }
+    fn note(&self, s: String) {
+        self.log.lock().unwrap().push(s);
+    }
+}
+
+impl Device for Board {
+    fn name(&self) -> String {
+        "board".into()
+    }
+    fn largest(&self) -> (u32, u32) {
+        (1920, 1088)
+    }
+    fn start_input(&mut self, size: Size) -> Result<usize, String> {
+        self.note(format!("start {}x{}", size.0, size.1));
+        self.dec = openh264::decoder::Decoder::new().unwrap();
+        Ok(2)
+    }
+    fn send(&mut self, slot: usize, au: &[u8], stamp: u32) -> Result<(), String> {
+        assert!(!std::mem::replace(&mut self.input[slot], true), "buffer {slot} is in the device");
+        self.waiting.push_back((slot, stamp, au.to_vec()));
+        Ok(())
+    }
+    fn wait(&mut self, time: Duration) -> Result<Ready, String> {
+        if !self.told && !self.waiting.is_empty() {
+            self.told = true;
+            return Ok(Ready { changed: true, ..Ready::default() });
+        }
+        if self.trouble == Trouble::ChangesAgain && self.output.is_some() {
+            return Ok(Ready { changed: true, ..Ready::default() });
+        }
+        let Some((slot, stamp, au)) = self.waiting.pop_front().filter(|_| self.trouble != Trouble::Silent) else {
+            std::thread::sleep(time.min(Duration::from_millis(20)));
+            return Ok(Ready::default());
+        };
+        if self.trouble == Trouble::Late && stamp > 1 && !self.pictures.contains_key(&9) {
+            self.pictures.insert(9, vec![]);
+            self.waiting.push_front((slot, stamp, au));
+            let out = self.output.as_mut().expect("the picture buffers");
+            out[1] = false;
+            return Ok(Ready { picture: Some(Filled { slot: 1, stamp: stamp - 1, bad: false }), ..Ready::default() });
+        }
+        let (_, nv12) = nv12_of(&mut self.dec, &au)?;
+        let out = self.output.as_mut().expect("a picture before its buffers");
+        let to = out.iter().position(|inside| *inside).expect("a picture buffer in the device");
+        out[to] = false;
+        self.pictures.insert(to, nv12);
+        let free = if self.trouble == Trouble::Full { None } else { Some(slot) };
+        if free.is_some() {
+            self.input[slot] = false;
+        }
+        Ok(Ready { free, changed: false, picture: Some(Filled { slot: to, stamp, bad: self.trouble == Trouble::Bad }) })
+    }
+    fn start_output(&mut self, size: Size) -> Result<(), String> {
+        self.note(format!("pictures {}x{}", size.0, size.1));
+        if self.trouble == Trouble::NoFormat {
+            return Err("the decoder gives no NV12".into());
+        }
+        self.output = Some([true; 2]);
+        Ok(())
+    }
+    fn read(&self, slot: usize) -> Result<Vec<u8>, String> {
+        assert!(!self.output.unwrap()[slot], "the device still writes into picture {slot}");
+        Ok(self.pictures[&slot].clone())
+    }
+    fn give_back(&mut self, slot: usize) -> Result<(), String> {
+        let out = self.output.as_mut().unwrap();
+        assert!(!std::mem::replace(&mut out[slot], true), "picture {slot} is in the device");
+        Ok(())
+    }
+    fn stop(&mut self) {
+        self.note("stop".into());
+        (self.input, self.output, self.told) = ([false; 2], None, false);
+        self.waiting.clear();
+    }
+}
+
+fn board_clip(w: usize, h: usize) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let c = super::TestClip::new(w, h).unwrap();
+    let right = c.right().unwrap();
+    (c.aus.iter().map(|au| h264::low_delay(au, h264::Reader::OpenH264).into_owned()).collect(), right)
+}
+
+#[test]
+fn a_board_gives_each_picture_and_starts_again_for_another_size() {
+    let (dev, log) = Board::new(Trouble::None);
+    let mut chip = Stateful::new(dev);
+    for (w, h) in [(320, 240), (640, 360)] {
+        let (aus, right) = board_clip(w, h);
+        assert!(aus.len() > 2, "more pictures than buffers");
+        for (au, right) in aus.iter().zip(&right) {
+            let (size, nv12) = chip.decode(au).unwrap().expect("a picture");
+            assert_eq!(size, (w, h));
+            assert!(nv12 == *right, "a wrong picture of {w}x{h}");
+        }
+    }
+    chip.reset().unwrap();
+    chip.reset().unwrap();
+    drop(chip);
+    let want = ["start 320x240", "pictures 320x240", "stop", "start 640x360", "pictures 640x360", "stop"];
+    assert_eq!(*log.lock().unwrap(), want, "each start has one stop");
+}
+
+#[test]
+fn a_board_shows_no_late_picture() {
+    let mut chip = Stateful::new(Board::new(Trouble::Late).0);
+    let (aus, right) = board_clip(320, 240);
+    for (au, right) in aus.iter().zip(&right) {
+        assert!(chip.decode(au).unwrap().expect("a picture").1 == *right);
+    }
+}
+
+#[test]
+fn a_board_with_trouble_stops_and_says_why() {
+    let (aus, _) = board_clip(320, 240);
+    for (trouble, why) in [
+        (Trouble::Bad, "error in the picture"),
+        (Trouble::ChangesAgain, "changed the size"),
+        (Trouble::NoFormat, "no NV12"),
+        (Trouble::Full, "takes no more data"),
+    ] {
+        let (dev, log) = Board::new(trouble);
+        let mut chip = Stateful::new(dev);
+        let e = aus.iter().find_map(|au| chip.decode(au).err()).unwrap_or_else(|| panic!("{trouble:?} gave no error"));
+        assert!(e.contains(why), "{trouble:?}: {e}");
+        assert_eq!(log.lock().unwrap().last().map(String::as_str), Some("stop"), "{trouble:?}");
+    }
+    let mut silent = Stateful::new(Board::new(Trouble::Silent).0);
+    let start = std::time::Instant::now();
+    assert!(silent.decode(&aus[0]).unwrap().is_none(), "no picture is no error");
+    assert!(start.elapsed() < Duration::from_millis(900), "before the app stops to wait");
+}
+
+#[test]
+fn a_board_waits_for_a_keyframe() {
+    let (dev, log) = Board::new(Trouble::None);
+    let mut chip = Stateful::new(dev);
+    let (aus, _) = board_clip(320, 240);
+    let later = aus.iter().find(|au| h264::info(au).is_none()).expect("a picture that is no keyframe");
+    assert!(chip.decode(later).unwrap().is_none());
+    assert!(log.lock().unwrap().is_empty(), "the device did not start");
 }

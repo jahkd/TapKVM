@@ -504,6 +504,7 @@ impl AudioPlayer {
 /// The box accepted a connection (the first or a reconnect): each one counts
 /// for "take control on connect".
 fn joined(s: &mut Shared, connection: String) {
+    tracing::info!("connected: {connection}");
     s.connected = true;
     s.connection = connection;
     s.joins += 1;
@@ -516,6 +517,7 @@ fn joined(s: &mut Shared, connection: String) {
 /// (it gives remote control up on its side), so nothing shows "You control"
 /// or holds the pointer while reconnecting. The last picture stays.
 fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
+    tracing::info!("connection lost: {reason}. The next try is in {} s", retry_in.as_secs());
     s.connected = false;
     s.connection = format!("connection lost ({}); retrying in {} s", net::plain_reason(&reason), retry_in.as_secs());
     s.shown = None;

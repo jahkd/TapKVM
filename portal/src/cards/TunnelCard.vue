@@ -22,6 +22,7 @@ const r = tunnel.data
 const state = computed(() => (r.value ? tunnelState(r.value) : { cls: '', text: tunnel.state.value === 'failed' ? tunnel.error.value : 'checking', off: false }))
 const look = computed(() => tunnelForm(r.value))
 const page = computed(() => pageSwitch(r.value?.page, r.value?.enabled, manage))
+const foreign = computed<string[]>(() => (r.value?.enabled ? r.value.helper?.foreign_routes ?? [] : []))
 const log = computed(() => (r.value?.enabled ? (r.value.helper?.log ?? []).join('\n') : ''))
 const form = reactive({ host: '', token: '' })
 watch(r, (v, old) => { if (v?.host && (!old || v.enabled)) form.host = v.host })
@@ -68,13 +69,14 @@ defineExpose({ load: tunnel.load })
 <template>
   <div v-if="tunnel.state.value !== 'denied'" id="rt-card" class="card wide" data-section="remote-access">
     <div class="row"><h2 class="!m-0">Remote access</h2><span class="flex-1" /><span id="rt-state" class="small"><span class="chip" :class="state.cls">{{ state.text }}</span> <span v-if="state.cls === 'ok'" class="muted">cloudflared {{ r?.helper?.version }}</span></span></div>
-    <HintText>The TapKVM apps can reach this device from the internet through your Cloudflare tunnel, encrypted end to end.<template #more>Cloudflare carries only data it cannot read: the apps' encryption ends on this device. This admin page stays on the local network. To open it from the internet too, use the switch below. cloudflared runs locked down and can reach nothing on your network. Each device needs its own tunnel and its own token. How to set them up: REMOTE-ACCESS.md in the documentation.</template></HintText>
+    <HintText>The TapKVM apps can reach this device from the internet through your Cloudflare tunnel, encrypted end to end.<template #more>Cloudflare carries only data it cannot read: the apps' encryption ends on this device. This admin page stays on the local network. To open it from the internet too, use the switch below. cloudflared can reach nothing on your network. TapKVM warns you about each route that is not its own. Each device needs its own tunnel and token. How to set them up: REMOTE-ACCESS.md in the documentation.</template></HintText>
     <PageForm v-if="manage && look.show" id="rt-form" class="row mt-3" :submit="turnOn">
       <input id="rt-host" v-model="form.host" class="field flex-1 min-w-40 font-mono" name="host" required placeholder="Hostname, e.g. kvm.example.com" aria-label="The tunnel's hostname" maxlength="253" v-bind="PLAIN">
       <input id="rt-token" v-model="form.token" class="field flex-1 min-w-40 font-mono" name="token" type="password" required :placeholder="look.token" aria-label="The tunnel's token" maxlength="4096" autocomplete="one-time-code">
       <button id="rt-on" class="btn btn-primary" type="submit" :disabled="!!step">{{ step || look.button }}</button>
     </PageForm>
     <div class="row mt-3"><template v-if="manage"><button v-if="state.off" id="rt-off" class="btn" type="button" @click="turnOff">Turn remote access off</button><button v-if="r?.enabled" id="rt-update" class="btn" type="button" @click="update">Update cloudflared now</button></template><span v-if="r?.enabled" id="rt-hint" class="muted small">The apps use {{ r.host }} when they cannot reach this device on the local network.</span></div>
+    <p v-if="foreign.length" id="rt-foreign" class="small mt-3">Cloudflare gave this tunnel a route that is not from TapKVM: <span class="mono">{{ foreign.join(', ') }}</span>. This device blocks it. Look at the routes of the tunnel in your Cloudflare account. If you did not add it, change the password of that account and make a new token.</p>
     <pre v-if="log" id="rt-log" class="upd-log">{{ log }}</pre>
     <div v-if="page.show" id="rt-page" class="mt-3"><h3>Admin page over the internet</h3><p class="muted small mt-1">{{ page.text }}</p><div v-if="page.button" class="row mt-2"><button id="rt-page-set" class="btn" type="button" @click="setPage">{{ page.button }}</button></div></div>
   </div>

@@ -985,3 +985,40 @@ async fn the_server_reports_a_job_that_was_killed() {
     assert!(with(fk, crate::api::report_step(&app)).await);
     assert_eq!(results(&app), ["interrupted"]);
 }
+
+/// The Jobs page shows how the last change of the firewall's rules ended, also a failure that
+/// comes again each few seconds: one record for each reason.
+#[tokio::test]
+async fn the_firewall_check_keeps_its_last_result() {
+    use crate::jobs::{find, view};
+    let works = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let w = works.clone();
+    let n = FakeNetd::start("firewall-record", move |r| match r["cmd"].as_str() {
+        Some("firewall_status") => NetdResponse::ok(json!({ "active": false })),
+        Some("firewall_apply") if w.load(std::sync::atomic::Ordering::SeqCst) => NetdResponse::ok(json!({})),
+        _ => NetdResponse::err("nft: no kernel support"),
+    });
+    let (app, _rx, _) = test_app_netd("firewall-record", &n);
+    app.db.set_setting(crate::firewall::KEY_ENABLED, "1").unwrap();
+    let task = tokio::spawn(crate::firewall::run(app.clone()));
+    let shown = || view(&app, find("firewall_check").unwrap());
+    let wait = async |ok: bool| {
+        for _ in 0..200 {
+            if shown()["ok"] == ok {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("no record with ok={ok}: {}", shown());
+    };
+    wait(false).await;
+    assert!(shown()["result"].as_str().unwrap().contains("nft: no kernel support"), "{}", shown());
+    // Two more tries with the same reason: no new record.
+    while n.sent("firewall_apply").len() < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(shown()["history"].as_array().unwrap().len(), 1, "{}", shown());
+    works.store(true, std::sync::atomic::Ordering::SeqCst);
+    wait(true).await;
+    task.abort();
+}

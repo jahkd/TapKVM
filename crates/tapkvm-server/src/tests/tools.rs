@@ -210,9 +210,19 @@ async fn admin_tools_enable_marks_them_kept_once_and_is_audited() {
     for id in ["fail2ban_on", "needrestart_on", "listbugs_on", "pam_tmpdir_on"] {
         assert!(crate::jobs::hardening_applied(&app).contains(&id.to_string()), "{id} is kept by the daily job");
     }
+    // D271: on a new device, the two protections that stop no function are on from the start.
+    for id in crate::netd_hardening::NEW_DEVICE {
+        assert!(crate::jobs::hardening_applied(&app).contains(&id.to_string()), "{id}");
+        assert!(crate::compliance::HARDENING.contains(&id), "{id} has a Fix, and the daily job knows it");
+    }
+    for id in ["ssh_harden", "login_banner", "umask_strict", "auditd_on"] {
+        assert!(!crate::jobs::hardening_applied(&app).contains(&id.to_string()), "{id} stays the choice of an admin");
+    }
     let last = format!("job.{}.last", crate::jobs::find("hardening").unwrap().id);
     assert_eq!(app.db.setting(&last).unwrap().as_deref(), Some("0"), "the job is due now");
     assert!(audited(&app, "tools.enable", "fail2ban needrestart"));
+    let rows = app.db.audit_list(200, None, "tools.enable").unwrap();
+    assert!(rows.iter().any(|r| crate::netd_hardening::NEW_DEVICE.iter().all(|id| r.target.contains(id))), "the trail names them too");
     // An admin removes one; a later installer run (--once) must not bring it back.
     app.db.set_setting("hardening.applied", "[]").unwrap();
     let r = execute(&app.db, Some(&app), Ctl::Tools { enable: Some(vec![]), once: true }).await.unwrap();

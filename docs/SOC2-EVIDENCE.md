@@ -95,7 +95,7 @@ A firewall change needs a confirmation, or the firewall rolls it back. Every opt
   - `share.remove`, `share.save`
   - `stream.plain_lan`
   - `tls.ciphers`, `tls.install`, `tls.replaced`, `tls.self_signed`
-  - `tunnel.off`, `tunnel.on`, `tunnel.update`
+  - `tunnel.foreign_route`, `tunnel.off`, `tunnel.on`, `tunnel.update`
   - `usb.add`, `usb.remove`
   - `wifi.connect`, `wifi.driver_reload`, `wifi.forget`, `wifi.radio`, `wifi.radio_restart`, `wifi.reconnect`
 

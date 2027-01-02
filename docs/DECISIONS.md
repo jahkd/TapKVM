@@ -4183,14 +4183,85 @@ A laptop with Windows 11 decoded in software, with *Hardware* selected. Its driv
 
 | Question | Options (chosen in bold) | Result | Reason |
 |---|---|---|---|
-| The second way on Windows | the libraries of each maker; **the H.264 decoder of Windows with Direct3D 11** | Each driver of the makers gives its decoder to Windows | One interface for Intel, AMD, NVIDIA and ARM |
-| The second way on Linux | the libraries of each maker; **VA-API** | Intel and AMD have it since long before 2015 | It is the interface that the server uses too |
-| How the client gets the libraries | link them; **look for them when the decoder opens** | The app starts on a system without them | As for Vulkan and VideoToolbox |
-| Who knows the earlier pictures | a library for it; **a file of our own (`slices.rs`)** | It reads whole pictures with I and P slices, which the encoders of a box make. All else is software | The library in use does not give this part to others. FFmpeg is large, and its license is different |
-| Which way is first | the older one; **Vulkan Video** | No change for a computer where it works | It had months of use |
-| A list of good chips | in the code; **only in the guide** | The test with real pictures decides | A list is wrong with each new chip |
-| *Automatic* on Windows | hardware; **software, as before** | A person selects *Hardware* | The decoder of Windows needs use on more computers first |
-| The server | a new encoder; **no change of the encoders** | NVENC, VA-API and Quick Sync serve the same chips | A Radeon with no encoder now says so, and the page shows the name of each chip |
-| The report (D262) | as before; **the graphics chips and the time to decode too** | The report of the laptop did not say which chip it has | Without the name, the cause needed a person at the device |
+| The second way on Windows | the libraries of each maker. **the H.264 decoder of Windows with Direct3D 11** | Each driver of the makers gives its decoder to Windows | One interface for Intel, AMD, NVIDIA and ARM |
+| The second way on Linux | the libraries of each maker. **VA-API** | Intel and AMD have it since long before 2015 | It is the interface that the server uses too |
+| How the client gets the libraries | link them. **look for them when the decoder opens** | The app starts on a system without them | As for Vulkan and VideoToolbox |
+| Who knows the earlier pictures | a library for it. **a file of our own (`slices.rs`)** | It reads whole pictures with I and P slices, which the encoders of a box make. All else is software | The library in use does not give this part to others. FFmpeg is large, and its license is different |
+| ARM boards with Linux | software only. **V4L2 as the third way** | The driver of the board reads the stream itself, and one picture comes for each access unit. `v4l2.rs` has the steps and `v4l2_sys.rs` the calls of the kernel | Many boards have a decoder there, and no Vulkan Video or VA-API |
+| Which way is first | the older one. **Vulkan Video** | No change for a computer where it works | It had months of use |
+| A list of good chips | in the code. **only in the guide** | The test with real pictures decides | A list is wrong with each new chip |
+| *Automatic* on Windows | hardware. **software, as before** | A person selects *Hardware* | The decoder of Windows needs use on more computers first |
+| The server | a new encoder. **no change of the encoders** | NVENC, VA-API and Quick Sync serve the same chips | A Radeon with no encoder now says so, and the page shows the name of each chip |
+| The report (D262) | as before. **the graphics chips and the time to decode too** | The report of the laptop did not say which chip it has | Without the name, the cause needed a person at the device |
 
-Sources for the list of chips: the README of `intel/media-driver` (AVC from Broadwell to Panther Lake), the tables `apu-asic-info` and `dgpu-asic-info` of the Linux kernel, the page on NVDEC in Wikipedia, and the notes of AMD for Adrenalin 22.11.2.
+The list of chips has these sources:
+
+- For Intel, the README of `intel/media-driver`.
+- For AMD, the tables of the Linux kernel: `apu-asic-info`, `dgpu-asic-info`, and the codec tables of the driver `amdgpu`. The notes for Adrenalin 22.11.2 name the drivers for Windows.
+- For NVIDIA, its [support matrix](https://developer.nvidia.com/video-encode-and-decode-gpu-support-matrix-new) for encoders and decoders.
+
+## D270 — The tunnel starts only if the kernel blocks the network (2027-01-02)
+
+Cloudflare sets the routes of a tunnel. Thus somebody who takes over Cloudflare, or the account of the owner, can tell `cloudflared` to connect to each address. The unit of the tunnel refuses this: the kernel blocks each address that is not a tunnel server or resolver of Cloudflare (D196). An audit of all guards of the tunnel found one gap. The block needs cgroup BPF in the kernel. Without it, systemd writes one warning and starts the unit with no block.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| A kernel without the block | a warning. **the tunnel does not start** | `ExecStartPre` runs `tapkvm-server tunnel-guard` before `cloudflared` | The devices on the network of the owner are more important than remote access |
+| How it checks | read the version or the settings of the kernel. **send one packet to the device itself** | The same sandbox must refuse it | It tests the block, not a sign of it |
+| When remote access is turned on | keep it on and show the log. **an error, and no token stays** | The admin page shows the reason | "On" must mean that it can work |
+| An older program after a rollback | stop the tunnel. **start it as before** | The program does not know the command, and its exit code is 2 | A person away from home must not lose the access |
+| Who sees what Cloudflare tells the tunnel | nobody. **the server looks at the routes every 3 minutes** | A route that is not from TapKVM gives an alert, a line in the log and an entry in the audit trail (`tunnel.foreign_route`), also when the route goes away. The database keeps the routes, so a restart does not tell them again | It can be the first sign that somebody else uses the account. The kernel blocks the route in any case |
+| A network of its own for `cloudflared` | a virtual network with address translation. **no** | The unit has namespaces, a filter for system calls, and limits for memory and processes, as a container has | The translation can disturb the setup hotspot and the firewall of the owner. It blocks no more addresses |
+
+What stays: a service can listen on a Unix socket with an abstract name, which has no file. The sandbox cannot hide such a socket. `cloudflared` speaks only HTTP or a plain stream to it, as a user with no rights. TapKVM has no such socket.
+
+The rest of the audit found no gap. In the tunnel, the box serves only the routes of the apps (D174). The admin page needs the switch and a session from an app (D185). Cloudflare carries only encrypted bytes, and the apps pin the certificate of the box. The video details and the stream reports of the apps (D259, D262) go through the same encrypted connection.
+
+**Logs.** The server writes each graphics chip with its driver, and why a chip does not encode. It also writes why the listener of the unencrypted stream ended. The desktop client writes each connection and why it ended, with `RUST_LOG=info`. Details of a viewer's device are not in the log: an admin must confirm to see them (D259).
+
+## D271 — Two protections are on from the start on a new device (2027-01-02)
+
+A Lynis scan of a real box showed protections that TapKVM offers only with *Fix* (D102). Two of them stop no function of TapKVM or of the system. The installer now turns them on, one time, with the security tools (D121).
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Which are on from the start | none, all. **Kernel protections and unused network protocols** | `sysctl_harden` and `protocols_off` | They close old ways into the kernel, and nothing in TapKVM uses them |
+| The SSH settings | on. **a choice of the admin** | *Fix* stays | They stop port forwarding, which people use to reach another device |
+| The banner, the file mask and auditd | on. **a choice of the admin** | *Fix* stays | They change the system for all its users. auditd writes to the SD card all the time |
+| A device that has TapKVM already | change it too. **no change** | *Security checks* offers them | An update must not change a setting that an admin knows |
+| Who does not want it | no way. **`--no-security-tools`** | The same option as for the tools | One option for all that the installer adds for security |
+
+The other suggestions of the scan stay as D189 decided.
+
+## D272 — Long lists of the admin page have pages (2027-01-02)
+
+The log and the audit trail grew with each *Load older* into one long list. The list of system updates stopped at 200 rows and did not say so. A folder with thousands of files made the page slow.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How a person goes through a long list | one list that grows. **pages** | *Newer* and *Older* for the log and the audit trail, *Previous* and *Next* for the others | The page stays fast, and the position is clear ("101–200 of 300") |
+| Where the rows come from | the browser for all. **the server for each list without a natural limit** | The log, the audit trail, folders and recordings come one page at a time (`offset`, `limit`, and the `total`). The server gives 200 rows, or at most 1000 | A folder can have a hundred thousand files. Accounts, devices, packages and backups are short enough to come whole |
+| Which lists | each table. **each list that can grow** | The log, the audit trail, files, accounts, devices, sessions, viewers, packages, backups, alerts, banned addresses and more. A test asks for pages, or for a reason, for each new table | A short table needs no bar, and the bar does not show for it |
+| Live events on an older page | move the rows. **keep them still** | New events wait on the first page | A person who reads must not lose the line |
+
+## D273 — The dashboard shows the state of the other pages (2027-01-02)
+
+The dashboard showed the picture, the sound and the hardware. The security checks, updates, backups, jobs and the tunnel came later, each on its own page. A person had to open eight pages to see that all is well.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the data comes from | a new route with all of it. **the routes of the pages** | No new route, and each keeps its permission | One more route is one more place for a mistake in the permissions |
+| What an account sees | empty cards. **only the cards of its permissions** | The browser does not ask for the others | The server refuses them in any case |
+| How often | every 5 seconds as the graphs. **each minute, and the security checks once for each visit** | Little work for a small board | The checks ask the whole system |
+| An idle sign-in | each load keeps it. **the loads do not count** | The sign-in still ends | An open dashboard must not keep an admin signed in |
+
+## D274 — The iPad app captures a real mouse (2027-01-02)
+
+With the relative mouse type, the pointer of an iPad stopped at the edge of the screen. The Android app and the desktop app capture the mouse. All apps must have the same functions.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the movements come from | the pointer of iPadOS. **Game Controller, while iPadOS locks the pointer** | Each movement goes out, also at the edge | It is the interface of Apple for this |
+| How the app asks for the lock | a new first view controller. **an answer in the class of the one from SwiftUI** | No change in the views | SwiftUI has no setting for it |
+| When | with control. **after a click on the picture, and only with a real keyboard** | As on Android (D236) | Without a keyboard, a person cannot get the mouse back |
+| iPadOS refuses the lock | an error. **the pointer moves as before** | Works in a small window | iPadOS locks it only for an app that fills the screen |

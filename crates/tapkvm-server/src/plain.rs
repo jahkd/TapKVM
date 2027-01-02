@@ -99,7 +99,10 @@ pub async fn run(app: Arc<App>) {
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
                     };
-                    let _ = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop).await;
+                    let end = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop).await;
+                    if let Err(e) = end {
+                        warn!("the unencrypted stream listener failed: {e}");
+                    }
                     RUNNING.store(false, Ordering::Relaxed);
                     info!("unencrypted LAN stream listener stopped");
                 }

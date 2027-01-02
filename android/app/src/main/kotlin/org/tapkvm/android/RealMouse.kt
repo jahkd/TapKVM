@@ -128,7 +128,7 @@ fun isComputer(ctx: Context): Boolean = COMPUTERS.any { ctx.packageManager.hasSy
 private val COMPUTERS = listOf("org.chromium.arc", "org.chromium.arc.device_management", "android.hardware.type.pc")
 
 /**
- * The relative mouse type (for DVRs) with a real mouse: after a click on the picture, Android
+ * The relative mouse type with a real mouse: after a click on the picture, Android
  * gives each movement to [out], also at the edge of the screen. It ends with control. Only with
  * a real keyboard: Ctrl+Alt+R must be there to get the mouse back.
  */

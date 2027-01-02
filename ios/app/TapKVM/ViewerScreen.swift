@@ -282,7 +282,7 @@ private struct PicturePlace: View {
     var body: some View {
         GeometryReader { g in
             let s = pictureSize(m.fit, place: g.size, picture: CGSize(width: m.stream.width, height: m.stream.height), scale: scale)
-            PictureView(m: m, control: m.stream.control, relative: m.stream.relative, takesKeys: !typing && m.sheet == nil)
+            PictureView(m: m, control: m.stream.control, relative: m.stepsOfMouse, steps: m.stream.relative, capture: m.stepsOfMouse && m.sheet == nil, takesKeys: !typing && m.sheet == nil)
                 .border(m.stream.control ? Look.primary : .clear, width: 2)
                 .frame(width: s.width, height: s.height)
                 .position(x: g.size.width / 2, y: g.size.height / 2)
@@ -295,12 +295,20 @@ private struct PicturePlace: View {
 private struct PictureView: UIViewRepresentable {
     let m: AppModel
     let control: Bool
+    /// For a real mouse.
     let relative: Bool
+    /// For fingers.
+    let steps: Bool
+    let capture: Bool
     let takesKeys: Bool
 
     func makeUIView(context: Context) -> Glass { Glass(m) }
 
-    func updateUIView(_ v: Glass, context: Context) { v.use(control: control, relative: relative, takesKeys: takesKeys) }
+    func updateUIView(_ v: Glass, context: Context) {
+        v.use(control: control, relative: relative, takesKeys: takesKeys)
+        v.fingerSteps = steps
+        v.capture = control && capture
+    }
 
     /// The layer with the picture, and the touches on it.
     final class Glass: UIView {
@@ -312,6 +320,9 @@ private struct PictureView: UIViewRepresentable {
         private var down: Set<UITouch> = []
         private var long: Task<Void, Never>?
         private var mouse: RealMouse?
+        private lazy var captured = CapturedMouse(m) { [weak self] in self?.bounds.size ?? .zero }
+        var fingerSteps = false
+        var capture = false { didSet { if !capture { captured.leave() } } }
         private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered))
         private lazy var wheel = UIPanGestureRecognizer(target: self, action: #selector(turned))
         private lazy var watching = [UITapGestureRecognizer(target: self, action: #selector(tapped)), UITapGestureRecognizer(target: self, action: #selector(twice))]
@@ -380,6 +391,7 @@ private struct PictureView: UIViewRepresentable {
         }
 
         private func moveMouse(_ p: CGPoint, _ held: Int) {
+            if captured.active { return }
             mouse?.move(p.x / max(bounds.width, 1), p.y / max(bounds.height, 1), held)
             if p.y >= bounds.height - 2 { m.edge() }
         }
@@ -389,7 +401,7 @@ private struct PictureView: UIViewRepresentable {
         }
 
         @objc private func turned(_ g: UIPanGestureRecognizer) {
-            mouse?.wheel(g.translation(in: self).y / 24)
+            if !captured.active { mouse?.wheel(g.translation(in: self).y / 24) }
             g.setTranslation(.zero, in: self)
         }
 
@@ -397,6 +409,8 @@ private struct PictureView: UIViewRepresentable {
         private func fingers(_ touches: Set<UITouch>, _ event: UIEvent?, up: Bool = false) -> Set<UITouch> {
             if let t = touches.first(where: { $0.type == .indirectPointer }) {
                 moveMouse(t.location(in: self), up ? 0 : buttons(event?.buttonMask ?? .primary))
+                // After the click: its button is up again.
+                if up, capture { captured.take(window) }
             }
             return touches.filter { $0.type != .indirectPointer }
         }
@@ -414,7 +428,7 @@ private struct PictureView: UIViewRepresentable {
             if touches.isEmpty { return }
             if touch == nil {
                 let now = event?.timestamp ?? 0
-                touch = TouchMouse(m, relative: relative, size: bounds.size, again: lastTap >= 0 && now - lastTap < 0.3)
+                touch = TouchMouse(m, relative: fingerSteps, size: bounds.size, again: lastTap >= 0 && now - lastTap < 0.3)
                 long = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard let self, !Task.isCancelled, let t = self.touch, t.waits else { return }
@@ -447,6 +461,7 @@ private struct PictureView: UIViewRepresentable {
             super.willMove(toWindow: w)
             if w == nil {
                 finish(cancelled: true)
+                captured.leave()
                 mouse?.gone()
                 m.keyboardLost()
             }

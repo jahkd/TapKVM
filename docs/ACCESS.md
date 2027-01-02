@@ -234,6 +234,38 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/wifi/scan` | network.manage | yes |  | `wifi_scan` |
 | GET | `/metrics` | settings.view |  |  | `metrics` |
 
+## Built-in groups
+
+An administrator can make more groups. *Elevated*: see above.
+
+| Permission | What it allows | Elevated | Viewer | Operator | Auditor | Administrator | Security officer | User manager | System administrator | App operator |
+|---|---|---|---|---|---|---|---|---|---|---|
+| stream.view | Watch the stream in the apps |  | yes | yes |  | yes |  | yes |  | yes |
+| preview.view | Live preview in the admin page |  |  | yes |  | yes |  |  |  |  |
+| dashboard.view | Dashboard and device status |  |  | yes | yes | yes | yes | yes | yes |  |
+| kvm.control | Remote keyboard and mouse (take control) |  |  | yes |  | yes |  |  |  | yes |
+| kvm.media | Virtual media: show disk images to the source as a USB drive (it can boot from them) |  |  |  |  | yes |  |  | yes |  |
+| input.control | Rescan or restart the HDMI input |  |  | yes |  | yes |  |  | yes |  |
+| power.control | Power: wake the source and press its power and reset buttons |  |  | yes |  | yes |  |  | yes |  |
+| console.use | Serial console of the source (its text console: boot messages, login) | yes |  |  |  | yes |  |  | yes |  |
+| recording.manage | Start, stop, download and delete recordings |  |  | yes |  | yes |  |  |  |  |
+| users.view | See users, devices, who is watching, and the stream reports of their devices |  |  |  | yes | yes | yes | yes |  |  |
+| users.manage | Add, change and remove users and groups |  |  |  |  | yes |  | yes |  |  |
+| devices.manage | Pair, rename and revoke devices, end sessions, kick viewers |  |  |  |  | yes |  | yes |  |  |
+| settings.view | See settings |  |  |  | yes | yes | yes |  | yes |  |
+| settings.manage | Change quality, audio, HDMI mode, time, alerts, backups |  |  |  |  | yes |  |  | yes |  |
+| network.manage | Change Wi-Fi and the setup hotspot | yes |  |  |  | yes |  |  | yes |  |
+| security.manage | Certificates and encryption, sign-in rules, firewall, remote access, remote control and its adapter, web terminal on/off, Home Assistant logins, metrics token | yes |  |  |  | yes | yes |  |  |  |
+| system.manage | Reboot, restart, updates of TapKVM and the system, network shares, USB drives, backup and restore | yes |  |  |  | yes |  |  | yes |  |
+| files.read | Browse and download files on the device | yes |  |  |  | yes |  |  | yes |  |
+| files.write | Upload, rename and delete files on the device | yes |  |  |  | yes |  |  | yes |  |
+| ssh.manage | SSH keys, SSH settings and Linux accounts | yes |  |  |  | yes |  |  | yes |  |
+| terminal.use | Web terminal: a shell on the device (root-equivalent) | yes |  |  |  | yes |  |  | yes |  |
+| logs.view | Read the event log and diagnostics |  |  | yes | yes | yes | yes |  | yes |  |
+| audit.view | Read and download the audit trail and the access review |  |  |  | yes | yes | yes |  |  |  |
+| compliance.view | See security checks (compliance page) |  |  |  | yes | yes | yes |  |  |  |
+| compliance.fix | Run security scans and apply fixes | yes |  |  |  | yes | yes |  |  |  |
+
 ## Checked outside the REST API
 
 | Permission | Where |

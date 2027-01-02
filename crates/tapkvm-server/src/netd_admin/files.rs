@@ -3,6 +3,7 @@
 //! Part of the root helper's admin operations (`netd_admin/mod.rs` has the shared helpers).
 
 use super::*;
+use crate::page::Page;
 
 // ===================================================================== files
 
@@ -250,26 +251,35 @@ pub(crate) fn mode_string(m: u32) -> String {
     s
 }
 
-pub fn list_dir(p: &str) -> Res {
-    list_dir_with(SEALED.get(), p)
+pub fn list_dir(p: &str, page: Page) -> Res {
+    list_dir_with(SEALED.get(), p, page)
 }
 
-/// [`list_dir`] with the sealed paths `s` (the helper's: [`seal`]).
-pub(crate) fn list_dir_with(s: Option<&Sealed>, p: &str) -> Res {
+/// [`list_dir`] with the sealed paths `s` (the helper's: [`seal`]). Folders come first. Only the
+/// rows of the page are examined: a folder can have a hundred thousand files.
+pub(crate) fn list_dir_with(s: Option<&Sealed>, p: &str, page: Page) -> Res {
     use std::os::unix::fs::MetadataExt;
     let path = clean_path(p)?;
     not_sealed(s, &path)?;
+    let mut names = vec![];
+    for e in std::fs::read_dir(&path)? {
+        let e = e?;
+        let Ok(ty) = e.file_type() else { continue };
+        let dir = if ty.is_symlink() { std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()) } else { ty.is_dir() };
+        let name = e.file_name();
+        names.push((!dir, name.to_string_lossy().to_lowercase(), name));
+    }
+    names.sort();
+    let (total, rows) = (names.len(), page.of(names.len()));
     let users = passwd();
     let owner = |uid: u32| users.iter().find(|u| u.uid == uid).map(|u| u.name.clone()).unwrap_or_else(|| uid.to_string());
     let mut entries = vec![];
-    for e in std::fs::read_dir(&path)? {
-        let e = e?;
-        let lmd = match e.path().symlink_metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
+    for (_, _, name) in &names[rows.clone()] {
+        let file = std::path::Path::new(&path).join(name);
+        // Deleted since the list was read.
+        let Ok(lmd) = file.symlink_metadata() else { continue };
         let is_link = lmd.file_type().is_symlink();
-        let md = if is_link { std::fs::metadata(e.path()).unwrap_or(lmd.clone()) } else { lmd.clone() };
+        let md = if is_link { std::fs::metadata(&file).unwrap_or(lmd.clone()) } else { lmd.clone() };
         let kind = if md.is_dir() {
             "dir"
         } else if md.is_file() {
@@ -278,21 +288,16 @@ pub(crate) fn list_dir_with(s: Option<&Sealed>, p: &str) -> Res {
             "other"
         };
         entries.push(json!({
-            "name": e.file_name().to_string_lossy(),
+            "name": name.to_string_lossy(),
             "kind": kind,
-            "link": is_link.then(|| std::fs::read_link(e.path()).ok().map(|t| t.to_string_lossy().into_owned())).flatten(),
+            "link": is_link.then(|| std::fs::read_link(&file).ok().map(|t| t.to_string_lossy().into_owned())).flatten(),
             "size": md.len(),
             "mtime": md.mtime(),
             "mode": mode_string(md.mode()),
             "owner": owner(md.uid()),
         }));
     }
-    entries.sort_by(|a, b| {
-        (a["kind"] != "dir")
-            .cmp(&(b["kind"] != "dir"))
-            .then_with(|| a["name"].as_str().unwrap_or("").to_lowercase().cmp(&b["name"].as_str().unwrap_or("").to_lowercase()))
-    });
-    Ok(json!({ "path": path, "entries": entries }))
+    Ok(json!({ "path": path, "entries": entries, "offset": rows.start, "total": total }))
 }
 
 pub fn mkdir(p: &str) -> Res {
@@ -851,7 +856,7 @@ mod manager_tests {
         std::os::unix::fs::symlink(d.join("pub/gone"), d.join("pub/dangling")).unwrap();
         let fifo = std::ffi::CString::new(p(&d, "pub/fifo")).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        let v = list_dir_with(Some(&s), &p(&d, "pub")).unwrap();
+        let v = list_dir_with(Some(&s), &p(&d, "pub"), Page::default()).unwrap();
         let e = v["entries"].as_array().unwrap();
         let names: Vec<&str> = e.iter().map(|x| x["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["sub", "a.txt", "dangling", "fifo", "link", "Readme.txt"]);
@@ -867,9 +872,9 @@ mod manager_tests {
         assert_eq!((get("Readme.txt")["size"].as_u64(), get("Readme.txt")["mode"].as_str().map(str::len)), (Some(7), Some(9)));
         assert!(get("a.txt")["owner"].as_str().is_some_and(|o| !o.is_empty()));
         assert_eq!(v["path"], p(&d, "pub"));
-        assert!(list_dir_with(Some(&s), &p(&d, "data")).unwrap_err().to_string().contains("cannot be opened or changed"));
-        assert!(list_dir_with(None, "relative/path").is_err());
-        assert!(list_dir_with(None, &p(&d, "missing")).is_err());
+        assert!(list_dir_with(Some(&s), &p(&d, "data"), Page::default()).unwrap_err().to_string().contains("cannot be opened or changed"));
+        assert!(list_dir_with(None, "relative/path", Page::default()).is_err());
+        assert!(list_dir_with(None, &p(&d, "missing"), Page::default()).is_err());
         assert_eq!(mode_string(0o754), "rwxr-xr--");
     }
 
@@ -992,5 +997,26 @@ mod manager_tests {
         let left: Vec<_> = std::fs::read_dir(d.join("pub")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert!(!left.iter().any(|n| n.to_string_lossy().starts_with(".tapkvm-upload-") || n == "short.txt"), "{left:?}");
         assert!(receive(&mut &b""[..], 0, Path::new("/")).await.unwrap_err().to_string().contains("bad destination"));
+    }
+
+    /// A page of a big folder: folders first, the same order on each page, and the total.
+    #[test]
+    fn a_big_folder_comes_in_pages() {
+        let d = std::env::temp_dir().join(format!("tapkvm-pages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("zz-folder")).unwrap();
+        (0..250).for_each(|i| std::fs::write(d.join(format!("f{i:03}")), "x").unwrap());
+        let list = |offset, limit| list_dir_with(None, d.to_str().unwrap(), Page { offset, limit }).unwrap();
+        let names = |v: &serde_json::Value| {
+            v["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let first = list(0, Some(100));
+        assert_eq!((names(&first).len(), &names(&first)[0][..], &names(&first)[1][..]), (100, "zz-folder", "f000"));
+        assert_eq!((&first["total"], &first["offset"]), (&json!(251), &json!(0)));
+        let last = list(200, Some(100));
+        assert_eq!((names(&last).len(), &names(&last)[0][..]), (51, "f199"));
+        assert_eq!(list(900, Some(100))["offset"], 200, "after the end: the last page");
+        assert_eq!(names(&list(0, None)).len(), 200, "without a limit the answer is not endless");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

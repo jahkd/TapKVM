@@ -94,8 +94,9 @@ These parts are not in the number: `xtask`, the fuzz targets and the test files 
 | File | Lines | What only real hardware runs |
 |---|---|---|
 | `crates/tapkvm-client/src/decode/vulkan_sys.rs` | about 67 | the graphics chip through Vulkan Video on Linux and Windows (from 1.6.1, not in the total above) |
+| `crates/tapkvm-client/src/decode/v4l2_sys.rs` | about 400 | the calls of the kernel for the decoder of an ARM board. The order of the steps is in `v4l2.rs`, with tests on each system |
 | `crates/tapkvm-client/src/decode/vaapi_sys.rs` | about 190 | the graphics chip through VA-API on Linux. What it tells the chip about each picture comes from `slices.rs`, with tests on each system |
-| `crates/tapkvm-client/src/decode/d3d11_sys.rs` | about 250 | the graphics chip through Media Foundation and Direct3D 11. It is built only for Windows, so the report never measures it |
+| `crates/tapkvm-client/src/decode/d3d11_sys.rs` | about 250 | the graphics chip through Media Foundation and Direct3D 11. Only the Windows build has it, so the report never measures it |
 | `crates/tapkvm-client/src/decode/videotoolbox_sys.rs` | about 40 | the lookup of the functions of VideoToolbox. It is built only for macOS, so the report never measures it. What uses the functions is in `videotoolbox.rs`, with tests on each system |
 | `crates/tapkvm-client/src/gui/gui_sys.rs` | 140 | opening the native window, and the sound output stream (eframe, cpal) |
 | `crates/tapkvm-client/src/gui/shots_sys.rs` | 32 | the real window the documentation screenshots are drawn in (debug builds) |
@@ -362,7 +363,7 @@ This table is the only place for this information. Other documents do not repeat
 | Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
 | Second stream | A PC with NVIDIA graphics: 1080p60, 1440p60 and 4K30 with the light stream, and four viewers | Simulated GStreamer programs, and the pipeline text of each board |
 | Keyboard and mouse adapter | Raspberry Pi Pico (three wires, answers in both directions) and Arduino Micro, on a Raspberry Pi 3B with a C790. The Pico also on a DVR, with the relative mouse type. On that DVR, it got its firmware over the serial wires four times (D248) | Pico 2, Pico W and Pico 2 W: build, protocol and host tests |
-| Video decoding in the apps | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video and VA-API), a Mac with an M1 (VideoToolbox), and OpenH264 | MediaCodec also ran on a tablet with a Spreadtrum chip and on phones. It runs in the Android emulator (13 and 15), on the surface and through memory, and with stand-ins. Vulkan Video on Windows ran in Wine. Direct3D 11 is built for Windows, and no device had it yet |
+| Video decoding in the apps | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video and VA-API), a Mac with an M1 (VideoToolbox), and OpenH264 | MediaCodec also ran on a tablet with a Spreadtrum chip and on phones. It runs in the Android emulator (13 and 15), on the surface and through memory, and with stand-ins. Vulkan Video on Windows ran in Wine. The Windows app has Direct3D 11, and no device ran it yet |
 | Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
 | App for iPhone and iPad | iPhone 17 and iPad mini in the simulator (iOS 26.2) | A build for devices, without a signature |
 

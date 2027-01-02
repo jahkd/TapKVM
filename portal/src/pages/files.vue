@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import { download, ensureElevated } from '@/lib/actions'
 import { api, post } from '@/lib/api'
 import { ask } from '@/lib/ask-fields'
@@ -9,13 +10,17 @@ import { upload, viewFile } from '@/lib/files'
 import { fmtTime } from '@/lib/format'
 import { guard, isQuiet } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
+import { useServerPages } from '@/lib/paging'
 import { fmtBytes, folderNameProblem, uploadPlan, viewerKind } from '@/lib/pure.js'
 import { can } from '@/lib/session'
 
 const path = shallowRef('/')
-const dir = useLoad(() => api(`/api/files/list?path=${encodeURIComponent(path.value)}`), { perm: 'files.read' })
+// eslint-disable-next-line @typescript-eslint/no-use-before-define -- the list and its pages need each other
+const dir = useLoad(() => api(`/api/files/list?path=${encodeURIComponent(path.value)}&${pages.query}`), { perm: 'files.read', now: false })
 const here = computed<string>(() => dir.data.value?.path ?? '/')
 const entries = computed<any[]>(() => dir.data.value?.entries ?? [])
+const pages = useServerPages(() => dir.data.value, () => dir.load(), { size: 100, rows: () => entries.value.length })
+void dir.load()
 const crumbs = computed(() => {
   const parts = here.value.split('/').filter(Boolean)
   return parts.map((name, i) => ({ name, path: `/${parts.slice(0, i + 1).join('/')}` }))
@@ -23,8 +28,8 @@ const crumbs = computed(() => {
 const write = computed(() => can('files.write'))
 const full = (name: string) => `${here.value === '/' ? '' : here.value}/${name}`
 /** The newest click wins, whichever answer comes last (useLoad). */
-const open = (to: string) => { path.value = to; return dir.load() }
-const reload = () => open(here.value)
+const open = (to: string) => { path.value = to; pages.first(); return dir.load() }
+const reload = () => { path.value = here.value; return dir.load() }
 const up = () => open(here.value.replace(/\/[^/]+\/?$/, '') || '/')
 const rowClick = (ev: MouseEvent, e: any) => { if (e.kind === 'dir' && !(ev.target as Element).closest('button, a')) void open(full(e.name)) }
 
@@ -124,5 +129,6 @@ const uploadFiles = guard(async (ev: Event) => {
         </td>
       </tr>
     </DataTable>
+    <PageBar id="fm-pages" :p="pages" />
   </div>
 </template>

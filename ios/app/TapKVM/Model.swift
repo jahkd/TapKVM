@@ -116,7 +116,7 @@ struct StreamInfo: Equatable {
     var recording: Int?
     /// Who holds control, "" for nobody.
     var controller = ""
-    /// The box shows the source a mouse that moves by steps (for DVRs).
+    /// The box shows the source a mouse that moves by steps, as a plugged-in one.
     var relative = false
     /// This account may change the mouse type, while it is in control.
     var mayMouse = false

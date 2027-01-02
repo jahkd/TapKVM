@@ -115,6 +115,8 @@ struct State {
     /// Why the encoder that the admin selected is not in use.
     instead: Option<String>,
     missing: Vec<gpu::Missing>,
+    /// The graphics chips that the log has.
+    chips: Vec<String>,
     versions: String,
     /// The last ones, so that going back to an encoder needs no new measurement.
     speeds: Vec<Speed>,
@@ -593,7 +595,14 @@ impl Encoders {
             plugin: &|p| plugins.contains(&p),
             packages: crate::distro::current().map_or("", |o| o.system.package_manager.as_str()),
         };
-        s.missing = gpu::missing(&facts, &found, self.pc);
+        let missing = gpu::missing(&facts, &found, self.pc);
+        // For the log: once, and again after a change.
+        let chips: Vec<String> = facts.gpus.iter().map(gpu::Gpu::for_log).collect();
+        if s.chips != chips || s.missing != missing {
+            chips.iter().for_each(|c| info!("graphics chip: {c}"));
+            missing.iter().for_each(|m| info!("no video encoder in {}: {}", m.name, m.reason));
+        }
+        (s.chips, s.missing) = (chips, missing);
     }
 
     /// What a measurement of `c` belongs to: the hardware, the programs and the exact commands.

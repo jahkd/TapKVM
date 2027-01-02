@@ -48,6 +48,8 @@ pub const AUDIT_FILE: &str = "/etc/audit/rules.d/tapkvm.rules";
 const LOGIN_DEFS: &str = "/etc/login.defs";
 
 pub const IDS: &[&str] = crate::compliance::HARDENING;
+/// On from the start on a new device (D271): they stop no function of TapKVM or of the system.
+pub const NEW_DEVICE: [&str; 2] = ["sysctl_harden", "protocols_off"];
 
 const HEAD: &str = "# Managed by TapKVM (Security checks, DECISIONS.md D102).\n";
 /// How to undo a file that the daily job keeps in place.

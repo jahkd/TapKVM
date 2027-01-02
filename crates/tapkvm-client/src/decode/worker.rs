@@ -8,7 +8,7 @@
 //!
 //! Each message is one byte (what it is), four bytes (length, little-endian) and the content.
 
-use super::{Claim, D3D11, Decoder, Size, TestClip, VAAPI, VIDEO_TOOLBOX, VULKAN};
+use super::{Claim, D3D11, Decoder, Size, TestClip, V4L2, VAAPI, VIDEO_TOOLBOX, VULKAN};
 use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -38,13 +38,14 @@ const ANSWER_TIME: Duration = Duration::from_secs(1);
 const REAP_EVERY: Duration = Duration::from_millis(20);
 /// More graphics chips than this are not tried on each way.
 pub(super) const MOST_CHIPS: usize = 4;
-/// The ways of this system, in this order. The second one is for older chips and drivers.
-const WAYS: [&str; 2] = if cfg!(windows) {
-    ["Vulkan Video", "Direct3D 11"]
+/// The ways of this system, in this order. The later ones are for older chips and drivers, and
+/// for ARM boards.
+const WAYS: &[&str] = if cfg!(windows) {
+    &["Vulkan Video", "Direct3D 11"]
 } else if cfg!(target_os = "macos") {
-    ["VideoToolbox", ""]
+    &["VideoToolbox"]
 } else {
-    ["Vulkan Video", "VA-API"]
+    &["Vulkan Video", "VA-API", "V4L2"]
 };
 
 fn send(w: &mut impl Write, kind: u8, parts: &[&[u8]]) -> std::io::Result<()> {
@@ -71,7 +72,7 @@ fn receive(r: &mut impl Read, buf: &mut Vec<u8>, most: usize) -> std::io::Result
 
 /// A graphics chip, as the other process uses it.
 pub trait Chip {
-    /// The way to the chip: `vulkan`, `d3d11`, `vaapi` or `videotoolbox`.
+    /// The way to the chip: `vulkan`, `d3d11`, `vaapi`, `v4l2` or `videotoolbox`.
     fn api(&self) -> &'static str;
     fn name(&self) -> String;
     fn largest(&self) -> (u32, u32);
@@ -125,6 +126,8 @@ pub fn run(n: usize) -> std::io::Result<()> {
         1 => super::d3d11_sys::open(pass_over),
         #[cfg(target_os = "linux")]
         1 => super::vaapi_sys::open(pass_over),
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        2 => super::v4l2_sys::open(pass_over),
         _ => None,
     };
     serve(chip, std::io::stdin().lock(), std::io::stdout().lock())
@@ -254,7 +257,7 @@ impl Remote {
                 let mut l = text.lines();
                 let wrong = "an answer that is not right";
                 let way = l.next().unwrap_or_default();
-                let api = [VULKAN, VIDEO_TOOLBOX, D3D11, VAAPI].into_iter().find(|a| *a == way).ok_or(wrong)?;
+                let api = [VULKAN, VIDEO_TOOLBOX, D3D11, VAAPI, V4L2].into_iter().find(|a| *a == way).ok_or(wrong)?;
                 let name = l.next().unwrap_or_default().to_string();
                 let mut size = || l.next().and_then(|n| n.parse().ok()).ok_or(wrong);
                 let largest = (size()?, size()?);
@@ -303,6 +306,7 @@ impl Decoder for Remote {
             VIDEO_TOOLBOX => "VideoToolbox",
             D3D11 => "Direct3D 11",
             VAAPI => "VA-API",
+            V4L2 => "V4L2",
             _ => "Vulkan Video",
         };
         format!("{way} ({})", self.name)
@@ -372,12 +376,8 @@ pub(super) fn open_with(spawn: &dyn Fn(usize) -> std::io::Result<Pipes>, test: S
             Err(e) => no(format!("{}: {e}", chip.name)),
         }
     }
-    let why = if why.is_empty() {
-        let ways: Vec<_> = WAYS.into_iter().filter(|w| !w.is_empty()).collect();
-        format!("no graphics chip with a driver that decodes H.264 ({})", ways.join(", "))
-    } else {
-        why.join("; ")
-    };
+    let why =
+        if why.is_empty() { format!("no graphics chip with a driver that decodes H.264 ({})", WAYS.join(", ")) } else { why.join("; ") };
     tracing::info!("no hardware video decoding: {why}");
     Err(why)
 }

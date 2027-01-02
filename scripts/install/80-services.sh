@@ -45,7 +45,7 @@ else
     sleep 2
   done
   if [ -n "$tools_out" ] && ! grep -q "^error\|Error" <<<"$tools_out"; then
-    info "security tools (fail2ban, needrestart, apt-listbugs, libpam-tmpdir):"
+    info "security tools (fail2ban, needrestart, apt-listbugs, libpam-tmpdir), kernel protections, unused network protocols off:"
     while IFS= read -r l; do info "  $l"; done <<<"$tools_out"
   else
     warn "security tools not scheduled (${tools_out:-no answer}); install them later with Fix on the Security checks page"

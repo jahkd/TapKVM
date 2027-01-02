@@ -10,6 +10,9 @@
 # routes at Cloudflare say. DNS goes to Cloudflare's public resolvers
 # (deploy/tunnel-resolv.conf), not to the router. scripts/test-tunnel-unit.sh
 # checks all of it in a systemd container.
+# The kernel does this (cgroup BPF). Without it, systemd only writes a warning and starts the
+# unit with no block. Thus the unit checks the block first, in the same sandbox, and the tunnel
+# does not start without it (ExecStartPre, D270).
 [Unit]
 Description=TapKVM remote access (Cloudflare tunnel, end to end encrypted)
 Documentation=file:///usr/local/share/doc/tapkvm/REMOTE-ACCESS.md
@@ -26,6 +29,8 @@ ConditionPathExists=/usr/lib/tapkvm/cloudflared
 # /etc/tapkvm is hidden from it.
 User=tapkvm-tunnel
 Group=tapkvm-tunnel
+# 2: a program from before this command (after a rollback). Each other error stops the tunnel.
+ExecStartPre=/bin/sh -c '/usr/local/bin/tapkvm-server tunnel-guard; s=$$?; [ $$s = 0 ] || [ $$s = 2 ]'
 # Updates come from the box's daily job, never from cloudflared itself (its binary is read-only).
 ExecStart=/usr/lib/tapkvm/cloudflared --no-autoupdate tunnel --edge-ip-version auto --management-diagnostics=false run --token-file /etc/tapkvm-tunnel/token
 Restart=on-failure

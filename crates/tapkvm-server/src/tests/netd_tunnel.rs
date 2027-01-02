@@ -623,3 +623,79 @@ fn the_tunnel_reaches_cloudflare_and_nothing_else() {
     assert!(UNIT_TEXT.contains("TemporaryFileSystem=/run:ro\n"), "no socket of another service");
     assert!(UNIT_TEXT.contains(" --management-diagnostics=false run "), "no diagnosis of the box from the dashboard");
 }
+
+/// D270: without the block of the kernel, cloudflared could reach the devices on the network, also
+/// for somebody who took over Cloudflare. The unit checks it before each start, in its own sandbox.
+#[test]
+fn the_tunnel_does_not_start_without_the_block() {
+    use std::io::{Error, ErrorKind};
+    let no = || Err(Error::from(ErrorKind::PermissionDenied));
+    let none = || Err(Error::from(ErrorKind::AddrNotAvailable));
+    assert!(blocked(no(), no()) && blocked(no(), none()), "a device can be without IPv6");
+    assert!(!blocked(Ok(()), no()) && !blocked(no(), Ok(())) && !blocked(Ok(()), Ok(())));
+    assert!(!blocked(none(), none()), "no answer is no proof");
+    // This test runs in no sandbox.
+    assert_eq!(guard(), Err(NO_BLOCK));
+    let service = UNIT_TEXT.split("[Service]").nth(1).unwrap();
+    let pre: Vec<&str> = service.lines().filter(|l| l.starts_with("ExecStartPre=")).collect();
+    assert!(pre.len() == 1 && pre[0].starts_with("ExecStartPre=/bin/sh -c '/usr/local/bin/tapkvm-server tunnel-guard;"), "{pre:?}");
+}
+
+/// Then remote access stays off, and no token stays on the disk.
+#[tokio::test]
+async fn without_the_block_remote_access_is_not_turned_on() {
+    use base64::Engine;
+    let t = base64::engine::general_purpose::STANDARD
+        .encode(r#"{"a":"0123456789abcdef","t":"5c1a2b3c-0000-4000-8000-1234567890ab","s":"c2VjcmV0c2VjcmV0c2VjcmV0"}"#);
+    let log = format!("Error: {NO_BLOCK}\n");
+    let s = Script::new()
+        .on("systemctl restart", Err("Job for tapkvm-tunnel.service failed"))
+        .on("systemctl show -p ActiveState", Ok("failed\n"))
+        .on("systemctl", Ok(""))
+        .on("setpriv", Ok("cloudflared version 2026.12.2 (built x)"))
+        .on("journalctl", Ok(&log))
+        .on("getent", Ok(""))
+        .on("chown", Ok(""));
+    let (f, _s, root) = machine("tunnel-no-block", s);
+    put(&root, BIN, "cloudflared");
+    let e = crate::netd_tools::host::with(f, on(&Token(t))).await.unwrap_err().to_string();
+    assert_eq!(e, NO_BLOCK);
+    for gone in [UNIT_FILE, TOKEN] {
+        assert!(!root.join(gone.trim_start_matches('/')).exists(), "{gone}");
+    }
+}
+
+/// The line as cloudflared 2026.12 writes it, with these routes.
+fn config_line(ingress: &str, warp: bool) -> String {
+    let c = format!(r#"{{"ingress":[{ingress}], "warp-routing":{{"enabled":{warp}}}}}"#).replace('"', "\\\"");
+    format!("2027-01-01T22:03:18Z INF Updated to new configuration config=\"{c}\" version=1\n")
+}
+
+/// D270: what Cloudflare tells the tunnel to do. Only the socket of TapKVM is right.
+#[test]
+fn a_route_to_another_place_is_found() {
+    let own = r#"{"hostname":"kvm.example.com", "originRequest":{"noTLSVerify":true}, "service":"unix:/run/tapkvm-e2e/e2e.sock"}, {"service":"http_status:404"}"#;
+    assert_eq!(foreign_routes("INF Starting tunnel\n"), None, "no configuration yet");
+    assert_eq!(foreign_routes(&config_line(own, false)), Some(vec![]));
+    for bad in
+        ["http://192.0.2.1:80", "ssh://localhost:22", "tcp://[::1]:5900", "unix:/run/dbus/system_bus_socket", "hello_world", "bastion"]
+    {
+        let line = config_line(&format!(r#"{{"hostname":"x.example.com", "service":"{bad}"}}, {own}"#), false);
+        assert_eq!(foreign_routes(&line), Some(vec![bad.to_string()]));
+        // The last one counts: the route is gone again.
+        assert_eq!(foreign_routes(&format!("{line}{}", config_line(own, false))), Some(vec![]));
+    }
+    assert_eq!(foreign_routes(&config_line(own, true)).unwrap(), ["private network routing (WARP)"]);
+    assert!(foreign_routes("INF Updated to new configuration config={broken").unwrap()[0].contains("cannot read"), "not silent");
+    let long = config_line(&format!(r#"{{"service":"http://{}"}}"#, "a".repeat(5000)), false);
+    assert_eq!(foreign_routes(&long).unwrap()[0].len(), 100);
+}
+
+#[tokio::test]
+async fn the_status_has_the_foreign_routes() {
+    let line = config_line(r#"{"service":"http://192.0.2.1"}"#, false);
+    let r = status_of("tunnel-foreign", format!("{START}{UP}{line}")).await;
+    assert_eq!((r["connected"].clone(), r["foreign_routes"].clone()), (json!(true), json!(["http://192.0.2.1"])), "{r}");
+    let r = status_of("tunnel-no-config", format!("{START}{UP}")).await;
+    assert_eq!(r["foreign_routes"], Value::Null, "{r}");
+}

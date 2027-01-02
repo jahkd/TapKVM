@@ -83,6 +83,12 @@ A person who can use a root terminal on the box can also remove the lock.
 
 cloudflared runs as its own service user. Its unit can connect to the tunnel servers and resolvers of Cloudflare only (D196). Thus it cannot reach SSH or another port of the box, a device on your network, or the rest of the internet. The tunnel routes at Cloudflare cannot change that. On the box, it can open only the tunnel socket, which serves the API for the apps over the TLS of the box. A client that comes through the tunnel always counts as the internet address that Cloudflare reports, never as local.
 
+**If somebody takes over Cloudflare:** they can change the routes of the tunnel. But the kernel of the box still refuses each address on your network. They see only encrypted data. They can stop the tunnel.
+
+Every 3 minutes, TapKVM looks at the routes that Cloudflare gives the tunnel. If a route is not from TapKVM, the bell shows an alert, and the card *Remote access* names the route. If you did not add it, change the password of your Cloudflare account. Then make a new token.
+
+The block needs a function of the kernel (cgroup BPF). The systems of Raspberry Pi, Debian, Ubuntu and Fedora have it. The tunnel checks the block before each start. Without it, remote access does not start, and the admin page says why (D270).
+
 ## Turn it on
 
 On the admin page, open Settings, then Network, then *Remote access*. Enter the hostname from step 3, paste the token, then click *Turn on*. The box asks for your authenticator code, or for your password if the authenticator is off. The box downloads the cloudflared program from Cloudflare for its CPU, checks it, and starts the tunnel. The section shows whether the tunnel is connected, and the last log lines of cloudflared.

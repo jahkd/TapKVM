@@ -135,7 +135,9 @@ impl Perm {
             Perm::ConsoleUse => ("console.use", "Control", "Serial console of the source (its text console: boot messages, login)", true),
             Perm::PowerControl => ("power.control", "Control", "Power: wake the source and press its power and reset buttons", false),
             Perm::RecordingManage => ("recording.manage", "Control", "Start, stop, download and delete recordings", false),
-            Perm::UsersView => ("users.view", "People & devices", "See users, devices and who is watching", false),
+            Perm::UsersView => {
+                ("users.view", "People & devices", "See users, devices, who is watching, and the stream reports of their devices", false)
+            }
             // Not elevated by itself: managing watch-only accounts (a TV) is
             // routine (D30). Anything touching admin-page access is elevated
             // in api.rs (`need_users`).
@@ -149,16 +151,21 @@ impl Perm {
             Perm::SecurityManage => (
                 "security.manage",
                 "Settings",
-                "Certificates and encryption, remote control, web terminal on/off, Home Assistant logins, metrics token",
+                "Certificates and encryption, sign-in rules, firewall, remote access, remote control and its adapter, web terminal on/off, Home Assistant logins, metrics token",
                 true,
             ),
-            Perm::SystemManage => ("system.manage", "System", "Reboot, restart, update, backup and restore", true),
+            Perm::SystemManage => (
+                "system.manage",
+                "System",
+                "Reboot, restart, updates of TapKVM and the system, network shares, USB drives, backup and restore",
+                true,
+            ),
             Perm::FilesRead => ("files.read", "System", "Browse and download files on the device", true),
             Perm::FilesWrite => ("files.write", "System", "Upload, rename and delete files on the device", true),
             Perm::SshManage => ("ssh.manage", "System", "SSH keys, SSH settings and Linux accounts", true),
             Perm::TerminalUse => ("terminal.use", "System", "Web terminal: a shell on the device (root-equivalent)", true),
             Perm::LogsView => ("logs.view", "Oversight", "Read the event log and diagnostics", false),
-            Perm::AuditView => ("audit.view", "Oversight", "Read and download the audit trail", false),
+            Perm::AuditView => ("audit.view", "Oversight", "Read and download the audit trail and the access review", false),
             Perm::ComplianceView => ("compliance.view", "Oversight", "See security checks (compliance page)", false),
             Perm::ComplianceFix => ("compliance.fix", "Oversight", "Run security scans and apply fixes", true),
         };
@@ -206,7 +213,7 @@ pub const ADMINISTRATOR: Builtin = Builtin { id: 4, name: "Administrator", descr
 pub const SECURITY_OFFICER: Builtin = Builtin {
     id: 5,
     name: "Security officer",
-    description: "Security checks and fixes, certificates, encryption, sign-in rules. Reads the audit trail and logs. Cannot manage users or the system.",
+    description: "Security checks and fixes, certificates, encryption, sign-in rules, firewall, remote access. Reads the audit trail and logs. Cannot manage users or the system.",
 };
 pub const USER_MANAGER: Builtin = Builtin {
     id: 6,

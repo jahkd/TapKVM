@@ -1475,7 +1475,7 @@ async fn the_request_table_answers_checks_and_reads() {
     std::fs::create_dir_all(&f).unwrap();
     let p = |x: &str| f.join(x).to_string_lossy().into_owned();
     assert!(serve(N::Mkdir { path: p("a/b") }).await.ok);
-    let r = serve(N::ListDir { path: p("a") }).await;
+    let r = serve(N::ListDir { path: p("a"), page: Default::default() }).await;
     assert_eq!(r.data["entries"][0]["name"], "b");
     assert!(serve(N::Rename { from: p("a/b"), to: p("a/c") }).await.ok);
     assert!(serve(N::Delete { path: p("a"), recursive: true }).await.ok);

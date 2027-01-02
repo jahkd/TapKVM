@@ -605,7 +605,7 @@ impl Netd {
                 admin::respond(admin::restore::apply(&token, &identity, &self.cfg.server.data_dir, &self.cfg.network.wifi_iface).await)
             }
             NetdRequest::BackupRecovery { passphrase } => admin::respond(admin::backup_recovery(passphrase).await),
-            NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
+            NetdRequest::ListDir { path, page } => admin::respond(admin::list_dir(&path, page)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
             NetdRequest::Delete { path, recursive } => admin::respond(admin::delete(&path, recursive)),

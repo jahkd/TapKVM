@@ -687,11 +687,15 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                         kept.push(id);
                     }
                 }
+                // The installer, one time on a new device. Later only an admin changes them.
+                let new = if once { &crate::netd_hardening::NEW_DEVICE[..] } else { &[] };
+                let new: Vec<&str> = new.iter().copied().filter(|id| !kept.iter().any(|k| k == id)).collect();
+                kept.extend(new.iter().map(|id| id.to_string()));
                 db.set_setting("hardening.applied", &serde_json::to_string(&kept)?)?;
                 db.set_setting_quiet("tools.offered", "1")?;
                 // The "Keep hardening applied" job installs what is missing: make it due now.
                 db.set_setting_quiet("job.hardening.last", "0")?;
-                audit("tools.enable", &on.join(" "));
+                audit("tools.enable", &on.iter().map(String::as_str).chain(new.iter().copied()).collect::<Vec<_>>().join(" "));
                 out["enabled"] = json!(on);
                 out["unsupported"] = json!(unsupported);
                 out["kept"] = json!(kept);

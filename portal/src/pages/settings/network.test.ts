@@ -27,6 +27,15 @@ describe('network settings', () => {
     expect(toasts).toEqual([])
     for (const id of ['#rt-form', '#rt-off', '#fw-toggle', '#w-scan', '#h-form', '#wr-form']) expect(w.find(id).exists()).toBe(false)
   })
+  it('names a route from Cloudflare that is not from TapKVM', async () => {
+    const a = answers()
+    expect((await openPage(Network)).find('#rt-foreign').exists()).toBe(false)
+    const t = a['GET /api/tunnel']
+    box = fakeBox({ ...a, 'GET /api/tunnel': { ...t, helper: { ...t.helper, foreign_routes: ['ssh://localhost:22'] } } }, ['settings.view'])
+    const w = await openPage(Network)
+    expect(w.get('#rt-state').text()).toContain('unknown route from Cloudflare')
+    expect(w.get('#rt-foreign').text()).toContain('ssh://localhost:22')
+  })
   it('turns the firewall off only after a yes', async () => {
     const w = await openPage(Network)
     await w.get('#fw-toggle').trigger('click')

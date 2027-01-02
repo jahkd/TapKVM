@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, watch } from 'vue'
 import ConnectedCard from '@/cards/ConnectedCard.vue'
+import OverviewCards from '@/cards/OverviewCards.vue'
 import StatsCards from '@/cards/StatsCards.vue'
 import ViewersCard from '@/cards/ViewersCard.vue'
 import DataTable from '@/components/DataTable.vue'
@@ -137,6 +138,7 @@ const disks = computed<any[]>(() => hw.data.value?.disks ?? [])
       <h2>Stream</h2><div id="d-mode" class="big">{{ s?.video ? `${s.video.height}p${s.video.fps}` : '–' }}</div><KeyValues id="d-stream-kv" class="mt-2" :rows="stream" />
       <div v-if="can('recording.manage')" class="row mt-3"><button id="rec-toggle" class="btn btn-sm" :class="{ 'btn-danger': recLabel(recording).danger }" type="button" :disabled="!!recBusy" @click="toggleRecording">{{ recBusy || recLabel(recording).text }}</button><RouterLink class="btn btn-sm" to="/system/storage">Recordings…</RouterLink></div>
     </div>
+    <OverviewCards />
     <div v-if="restarts" id="dw-restarts" class="card" data-section="restarts"><div class="row"><h2 class="!m-0">Restarts</h2><span class="flex-1" /><span class="chip" :class="restarts.chip[1]">{{ restarts.chip[0] }}</span></div><KeyValues class="mt-2" :rows="restarts.rows" /><div class="row mt-3"><RouterLink class="btn btn-sm" to="/system/restarts">Open</RouterLink></div></div>
     <div v-if="guardCard" id="dw-f2b" class="card" data-section="fail2ban"><div class="row"><h2 class="!m-0">Brute-force protection</h2><span class="flex-1" /><span class="chip" :class="guardCard.chip[1]">{{ guardCard.chip[0] }}</span></div><KeyValues class="mt-2" :rows="guardCard.rows" /><div class="row mt-3"><RouterLink class="btn btn-sm" to="/compliance/fail2ban">Open</RouterLink></div></div>
     <div class="card" data-section="audio"><h2>Audio</h2><p><span id="d-audio" class="chip" :class="chipOf(AUDIO, s?.stream.audio)[1]">{{ chipOf(AUDIO, s?.stream.audio)[0] }}</span></p><KeyValues v-if="s" id="d-audio-kv" class="mt-2" :rows="[['Source', s.audio.source], ['Channels', s.audio.channels], ['Rate', s.audio.rate && `${s.audio.rate} Hz`], ['Level', s.audio.silent && s.stream.audio === 'active' ? 'Silence: the source sends no sound now' : ''], ['Reason', s.audio.reason]]" /></div>

@@ -10,10 +10,13 @@
 #     IPv6 box has) and any other public address, while the edge and the resolvers are not,
 #   - see no other socket in /run (a world-writable one is put there),
 #   - see Cloudflare's resolvers in /etc/resolv.conf,
+# the unit must not start cloudflared when the kernel does not block addresses (D270),
 # and the real cloudflared must start in it and read the token (a made-up one: it
 # stops at "invalid token", not at a permission).
 #
 #   scripts/test-tunnel-unit.sh [CLOUDFLARED]
+#
+# Env: TAPKVM_SYSTEMD_BINARY  the server of this build (default dist/prod/bin/linux-x86_64/tapkvm-server)
 #
 # Without an argument it uses cloudflared VERSION below for linux-amd64, kept in
 # ~/.cache/tapkvm/ and downloaded once from Cloudflare's GitHub release; the file
@@ -38,12 +41,14 @@ else
   fi
 fi
 [ -x "$CF" ] || { echo "error: $CF is not executable" >&2; exit 2; }
+SERVER=$(realpath "${TAPKVM_SYSTEMD_BINARY:-dist/prod/bin/linux-x86_64/tapkvm-server}")
+[ -x "$SERVER" ] || { echo "error: no $SERVER (scripts/build-all.sh makes it)" >&2; exit 2; }
 IMG=debian:13
 c="tapkvm-tunnel-unit-$$"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$c" --platform linux/amd64 --cgroupns=private -e container=docker --cap-add SYS_ADMIN --cap-add NET_ADMIN --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
   --security-opt apparmor=unconfined --security-opt seccomp=unconfined --tmpfs /run --tmpfs /run/lock \
-  -v "$PWD/deploy":/deploy:ro -v "$(realpath "$CF")":/cf:ro "$IMG" \
+  -v "$PWD/deploy":/deploy:ro -v "$(realpath "$CF")":/cf:ro -v "$SERVER":/server:ro "$IMG" \
   sh -c 'apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd python3-minimal iproute2 >/dev/null \
     && systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount systemd-sysctl.service >/dev/null 2>&1; \
     mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd' >/dev/null
@@ -59,6 +64,7 @@ ok() { echo "    ok: $*"; }
 install -d /usr/lib/tapkvm /etc/tapkvm /var/lib/tapkvm /run/tapkvm-server/e2e
 echo 'server state' > /run/tapkvm-server/state; chmod 0755 /run/tapkvm-server; chmod 0644 /run/tapkvm-server/state
 install -m 0755 /cf /usr/lib/tapkvm/cloudflared
+install -m 0755 /server /usr/local/bin/tapkvm-server
 install -m 0644 /deploy/tapkvm-tunnel.service /etc/systemd/system/tapkvm-tunnel.service
 useradd --system --no-create-home --shell /usr/sbin/nologin tapkvm-tunnel
 install -d -m 0750 -o root -g tapkvm-tunnel /etc/tapkvm-tunnel
@@ -170,6 +176,30 @@ if r["uid"] == 0: bad.append("runs as root")
 print("\n".join("FAIL: " + b for b in bad) if bad else "    ok: the sandbox holds (the tunnel socket only; each address but Cloudflare's edge and resolvers refused, the box's own public ones too; the token readable, /etc/tapkvm not)")
 sys.exit(1 if bad else 0)
 PY
+# The check before the start (D270). It passed in the unit above. Outside the sandbox it fails.
+G=$(/usr/local/bin/tapkvm-server tunnel-guard 2>&1) && fail "the check of the block passes without a block"
+grep -q 'cannot block network addresses' <<<"$G" || fail "the check does not say why: $G"
+# The unit as on a kernel without the block: cloudflared (here a program that leaves a mark) must not start.
+D=/etc/systemd/system/tapkvm-tunnel.service.d
+start_with() {   # start_with BLOCK-LINES: did the program start?
+  printf '[Service]\nType=oneshot\nRestart=no\n%bExecStart=\nExecStart=/bin/echo cloudflared-would-run\n' "$1" > $D/probe.conf
+  systemctl daemon-reload; systemctl reset-failed tapkvm-tunnel.service 2>/dev/null || true
+  # A mark in the log, not a time: two starts can be in the same second.
+  local at; journalctl --sync; at=$(journalctl -n 0 --show-cursor --no-pager | sed -n 's/^-- cursor: //p')
+  [ -n "$at" ] || fail "the log has no position"
+  systemctl start tapkvm-tunnel.service 2>/dev/null || true
+  journalctl --sync; LOG=$(journalctl -u tapkvm-tunnel --after-cursor="$at" --no-pager)
+  grep -q 'cloudflared-would-run' <<<"$LOG"
+}
+start_with '' || { echo "$LOG"; fail "the tunnel does not start with the block"; }
+! start_with 'IPAddressDeny=\nIPAddressAllow=\n' || fail "the tunnel starts without the block"
+grep -q 'cannot block network addresses' <<<"$LOG" || { echo "$LOG"; fail "the log does not say why the tunnel did not start"; }
+# After a rollback, the program is older and does not know the check: remote access must go on.
+printf '#!/bin/sh\necho "error: unrecognized subcommand" >&2; exit 2\n' > /usr/local/bin/old; chmod 0755 /usr/local/bin/old
+mv /usr/local/bin/tapkvm-server /usr/local/bin/new; mv /usr/local/bin/old /usr/local/bin/tapkvm-server
+start_with '' || { echo "$LOG"; fail "the tunnel does not start with the program from before the check"; }
+mv /usr/local/bin/new /usr/local/bin/tapkvm-server
+ok "the tunnel starts only when the kernel blocks the addresses"
 # The real cloudflared in the real unit: it starts, reads the credential, refuses the token.
 rm -rf /etc/systemd/system/tapkvm-tunnel.service.d; systemctl daemon-reload
 systemctl start tapkvm-tunnel.service || true

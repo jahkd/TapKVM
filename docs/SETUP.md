@@ -111,7 +111,7 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--no-wifi` / `--wifi` | Keep Wi-Fi off, for example on a box with a network cable / turn it on again (D200) |
 | `--wifi-hotspot-only` | Keep Wi-Fi off, but let the setup hotspot turn it on if the box has no network for 2 minutes (D220) |
 | `--no-zsh` | Do not change the login shells |
-| `--no-security-tools` | Do not install fail2ban, needrestart, apt-listbugs and libpam-tmpdir. By default, the installer installs the tools that this system supports one time, in the background. You then manage them on the admin page (D121) |
+| `--no-security-tools` | Do not install fail2ban, needrestart, apt-listbugs and libpam-tmpdir. By default, the installer installs the tools that this system supports one time, in the background. The same option leaves out the kernel protections and the block of unused network protocols (D271). You then manage them on the admin page (D121) |
 | `--allow-brew` | Can take a tool from the newest Homebrew release if the package manager cannot supply it (x86-64 and 64-bit ARM, D86) |
 | `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk, see distros/README.md) |
 | `--reset` | Delete the data and settings of TapKVM, then install as new. It asks you to type `RESET` (docs/OPERATIONS.md § Reset a device) |
@@ -278,7 +278,7 @@ On a Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49
 
 One person controls at a time. Another person with the permission sees who controls, and can take control. Control stops automatically after 10 minutes without input. TapKVM releases the keys when you change tabs or windows.
 
-**Mouse type:** *Relative* is the default (D240), because almost every DVR takes it. With *Absolute*, the pointer goes to the exact point where you click, with no drift. It is the best type for a computer. A DVR must support that kind of pointer. If the pointer does not move, select *Relative*.
+**Mouse type:** *Relative* is the default (D240), because almost every source takes it. With *Absolute*, the pointer goes to the exact point where you click, with no drift. It is the best type for a computer. A DVR must support that kind of pointer. If the pointer does not move, select *Relative*.
 
 *Relative* acts as an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set. Thus it works on almost every DVR. When you take control, TapKVM first pushes the pointer into the top-left corner and then moves it from there. If clicks go short of or past the point where you click, adjust *pixels per mouse step*. For example, set 2 if the pointer moves only halfway. If the pointer drifts, for example after someone used the own mouse of the DVR, click **Re-home pointer**.
 

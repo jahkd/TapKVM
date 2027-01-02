@@ -19,6 +19,10 @@ const answers = () => ({
   'GET /api/system/stats': { samples: [sample(null), sample(42)], history_max: 720, uptime_s: 90_000, info: { hostname: 'box', cores: 2, arch: 'aarch64', version: '1', board: 'pi' } },
   'GET /api/viewers': [{ id: 'v1', user: 'ann', device_name: 'Phone', ip: '192.0.2.4', connected_at: 1, bytes_sent: 5 }], 'POST /api/viewers/v1/kick': {},
   'GET /api/connected': { hdmi: { hint: 'no cable' }, usb_host_link: [], viewers: 0, usb: [], network: [{ ip: '192.0.2.9', interface: 'eth0' }] },
+  'GET /api/jobs': { jobs: [{ id: 'backup', title: 'Scheduled backup', schedule: 'off', ok: null, last: null, next: null }, { id: 'packages', title: 'Check for package updates', schedule: 'daily', ok: true, last: 5, next: 9e9, result: '3 updates available' }] },
+  'GET /api/firewall': { enabled: false, active: false, auto: [], custom: [] }, 'GET /api/tunnel': { enabled: false, helper: {} }, 'GET /api/kvm': { enabled: false },
+  'GET /api/health': { worst: 'ok', checked: 5, items: [{ title: 'Disk', status: 'ok' }] }, 'GET /api/audit?limit=6': [{ id: 1, ts: 1, actor: 'ann', action: 'login', result: 'ok' }],
+  'GET /api/compliance': { checks: [{ id: 'a', title: 'Firewall', status: 'fail', criteria: 'CC6.6' }, { id: 'b', title: 'Backups', status: 'pass', criteria: 'A1.2' }] },
   'GET /api/tools': { tools: [] }, 'GET /api/system/hardware': { interfaces: [{ name: 'eth0', kind: 'ethernet', state: 'up', addresses: ['192.0.2.1', 'fe80::1'] }, { name: 'docker0', kind: 'virtual', state: 'down' }], disks: [] },
   'POST /api/recording/start': { active: true }, 'POST /api/recording/stop': { active: false }, 'GET /api/status': { ...stat, me: { perms: ALL, build: {} }, server: { ...stat.server, version: '1' }, recording: { active: true } }, 'POST /api/system/flush': 'Unchanged',
 })
@@ -52,6 +56,24 @@ describe('dashboard', () => {
     expect(w.get('#st-mem').text()).toBe('25 %')
     expect(w.findAll('#st-net > div')).toHaveLength(1) // only the interface with traffic
     expect(w.get('#dw-if-table').text()).not.toContain('docker0')
+  })
+  it('shows the overview to an account that may see it', async () => {
+    box = fakeBox(answers(), [...ALL, 'settings.view', 'audit.view', 'compliance.view'])
+    w = await openPage(Dashboard)
+    expect(w.get('#dw-checks').text()).toContain('1 of 2 OK')
+    expect(w.get('#dw-checks').text()).toContain('Firewall')
+    expect(w.get('#dw-access').text()).toContain('firewall off')
+    expect(w.get('#dw-updates').text()).toContain('3 updates available')
+    expect(w.get('#dw-backup').text()).toContain('no schedule')
+    expect(w.get('#dw-trail').text()).toContain('login')
+    for (const id of ['#dw-health', '#dw-control', '#dw-jobs', '#dw-alerts']) expect(w.find(id).exists(), id).toBe(true)
+  })
+  it('asks for no data that the account may not see', async () => {
+    box = fakeBox(answers(), ['dashboard.view'])
+    w = await openPage(Dashboard)
+    for (const id of ['#dw-checks', '#dw-access', '#dw-updates', '#dw-backup', '#dw-jobs', '#dw-control', '#dw-trail']) expect(w.find(id).exists(), id).toBe(false)
+    const asked = box.sent.map((s) => s.what)
+    for (const url of ['/api/jobs', '/api/firewall', '/api/tunnel', '/api/kvm', '/api/compliance', '/api/audit?limit=6']) expect(asked).not.toContain(`GET ${url}`)
   })
   it('shows only what the account may do', async () => {
     box = fakeBox(answers(), ['dashboard.view'])

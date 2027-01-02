@@ -346,6 +346,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("meta.version", "TapKVM version that last used this database"),
     ("meta.known_keys", "settings that version knew, for restoring backups"),
     ("hardening.applied", "hardening fixes an admin applied, kept in place by a job"),
+    ("tunnel.foreign_routes", "routes of the tunnel that are not from TapKVM and that the audit trail has already"),
     ("tools.offered", "the security tools were offered to this device once"),
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("update.github_last", "what the last GitHub update check found"),

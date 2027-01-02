@@ -175,6 +175,33 @@ pub fn connected(log: &str) -> Option<bool> {
     (complete || CONNECTIONS.iter().all(|c| last.contains_key(c))).then_some(false)
 }
 
+/// The one route of TapKVM, and the answer for all other names.
+const OWN_ROUTE: &str = "unix:/run/tapkvm-e2e/e2e.sock";
+const NO_ROUTE: &str = "http_status:";
+
+/// The routes that Cloudflare gave this run of cloudflared and that are not from TapKVM (D270).
+/// cloudflared writes each new configuration to its log, and the last one counts. `None`: the log
+/// has no configuration.
+pub fn foreign_routes(log: &str) -> Option<Vec<String>> {
+    let line = log.lines().rev().find(|l| l.contains("Updated to new configuration"))?;
+    let all = line.split_once("config=\"").and_then(|(_, r)| r.rsplit_once('"')).map(|(c, _)| c);
+    let Some(v) =
+        all.and_then(|c| serde_json::from_str::<String>(&format!("\"{c}\"")).ok()).and_then(|c| serde_json::from_str::<Value>(&c).ok())
+    else {
+        return Some(vec!["a configuration that TapKVM cannot read".into()]);
+    };
+    // The text is from outside: no control characters, and not too long.
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(100).collect::<String>();
+    let services = v["ingress"].as_array().into_iter().flatten().map(|r| r["service"].as_str().unwrap_or("a route without a service"));
+    let mut out: Vec<String> = services.filter(|s| *s != OWN_ROUTE && !s.starts_with(NO_ROUTE)).map(clean).collect();
+    if v["warp-routing"]["enabled"] == true {
+        out.push("private network routing (WARP)".into());
+    }
+    out.dedup();
+    out.truncate(10);
+    Some(out)
+}
+
 /// Is version `a` newer than `b` (both as [`version_of`] gives them)? Each
 /// part is compared as a number: 2026.12.10 is newer than 2026.12.2.
 pub fn newer(a: &str, b: &str) -> bool {
@@ -274,22 +301,24 @@ async fn log_since(since: u64) -> String {
 /// How many log lines of the running cloudflared the status reads at most, the newest ones.
 const RUN_LINES: usize = 4000;
 
-/// Is the running cloudflared connected? From its log since it started, not from an
-/// earlier run. `None`: the log no longer tells it.
-async fn connected_now() -> Option<bool> {
+/// The log of the running cloudflared since it started, not of an earlier run.
+async fn run_log() -> Option<String> {
     let run = sh("systemctl", &["show", "-p", "InvocationID", "--value", UNIT], 20).await.ok()?;
     let run = run.trim();
     if run.len() != 32 || !run.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let (of_run, lines) = (format!("_SYSTEMD_INVOCATION_ID={run}"), RUN_LINES.to_string());
-    let log = sh("journalctl", &[&of_run, "-n", &lines, "-o", "cat", "--no-pager"], 20).await.ok()?;
-    connected(&log)
+    sh("journalctl", &[&of_run, "-n", &lines, "-o", "cat", "--no-pager"], 20).await.ok()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Restart the tunnel and wait for a connection to Cloudflare.
 async fn restart_and_wait() -> bool {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let since = unix_now();
     if sh("systemctl", &["restart", UNIT], 60).await.is_err() {
         return false;
     }
@@ -435,7 +464,12 @@ pub async fn on(token: &Token) -> Res {
     sh("systemctl", &["daemon-reload"], 60).await?;
     sh("systemctl", &["enable", UNIT], 60).await?;
     crate::progress::set("Waiting for the tunnel to connect to Cloudflare", Some(90));
+    let since = unix_now();
     let up = restart_and_wait().await;
+    if !up && log_since(since).await.contains(NO_BLOCK) {
+        stop_and_delete().await?;
+        anyhow::bail!(NO_BLOCK);
+    }
     Ok(json!({
         "connected": up,
         "version": installed_version().await,
@@ -491,6 +525,26 @@ async fn stop_and_delete() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What the tunnel says when the kernel does not block addresses.
+pub const NO_BLOCK: &str = "This kernel cannot block network addresses for one service (cgroup BPF). \
+    Without the block, the tunnel could reach the devices on your network. Thus remote access does not start. \
+    Use a system image with a newer kernel";
+
+/// `tapkvm-server tunnel-guard`: runs in the sandbox of the tunnel before cloudflared (D270).
+/// The block is for all addresses but Cloudflare's. Thus one packet to this device itself shows it.
+pub fn guard() -> Result<(), &'static str> {
+    use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
+    // Port 9 throws each packet away.
+    let v4 = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|s| s.send_to(b"x", (Ipv4Addr::LOCALHOST, 9)));
+    let v6 = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).and_then(|s| s.send_to(b"x", (Ipv6Addr::LOCALHOST, 9)));
+    if blocked(v4.map(drop), v6.map(drop)) { Ok(()) } else { Err(NO_BLOCK) }
+}
+
+/// IPv4 is on each device, so its packet must be refused. A device can be without IPv6.
+fn blocked(v4: std::io::Result<()>, v6: std::io::Result<()>) -> bool {
+    v4.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) && v6.is_err()
+}
+
 /// Reads the installed version once, so the first status does not wait for it.
 pub async fn warm() {
     let _ = installed_version().await;
@@ -502,11 +556,13 @@ pub async fn status() -> Res {
     let log = sh("journalctl", &["-u", UNIT, "-n", "40", "-o", "cat", "--no-pager"], 20).await.unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
     let running = active().await;
+    let run = if running { run_log().await } else { None };
     Ok(json!({
         "available": asset_for(crate::update_github::this_target()).is_some(),
         "configured": host::path(TOKEN).exists(),
         "running": running,
-        "connected": if running { connected_now().await } else { Some(false) },
+        "connected": if running { run.as_deref().and_then(connected) } else { Some(false) },
+        "foreign_routes": run.as_deref().and_then(foreign_routes),
         "version": installed_version().await,
         "log": tail,
     }))

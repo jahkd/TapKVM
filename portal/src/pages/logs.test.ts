@@ -15,7 +15,7 @@ class Live {
 }
 const ev = (id: number, level = 'info', message = `m${id}`) => ({ id, ts: 1000, level, source: 'net', message })
 const answers = {
-  'GET /api/events?level=info&q=&limit=300': [ev(3), ev(2)],
+  'GET /api/events?level=info&q=&limit=300': Array.from({ length: 300 }, (_, i) => ev(301 - i)),
   'GET /api/events?level=info&q=&limit=300&before=1000%3A2': [ev(1)],
   'GET /api/events?level=error&q=&limit=300': [],
   'GET /api/audit/verify': { ok: false, first_bad_id: 7 },
@@ -27,12 +27,32 @@ afterEach(() => w.unmount())
 const rows = () => w.findAll('#lg-list .ev').map((r) => r.text())
 
 it('loads older events from the last row, also when rows have the same time', async () => {
-  fakeBox(answers, ['logs.view'])
+  const box = fakeBox(answers, ['logs.view'])
   w = await openPage(Logs)
-  await w.get('#lg-more').trigger('click')
+  const older = async () => { await w.get('#lg-pages .page-next').trigger('click'); await flushPromises() }
+  expect(rows()).toHaveLength(100)
+  expect(w.get('#lg-pages').text()).toContain('1–100 of 300 or more')
+  await older(); await older()
+  expect(box.sent.filter((s) => s.what.includes('before='))).toEqual([])
+  await older()
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]).toContain('m1')
+  expect(w.get('#lg-pages .page-next').attributes('disabled')).toBeDefined()
+})
+
+it('keeps an older page still while live events come, and a search starts at the newest', async () => {
+  fakeBox({ ...answers, 'GET /api/events?level=error&q=&limit=300': [ev(1, 'error')] }, ['logs.view'])
+  w = await openPage(Logs)
+  await w.get('#lg-pages .page-next').trigger('click')
   await flushPromises()
-  expect(rows()).toHaveLength(3)
-  expect(rows()[2]).toContain('m1')
+  const before = rows()
+  Live.all.at(-1)!.say(ev(900))
+  await flushPromises()
+  expect(rows()).toEqual(before)
+  await w.get('#lg-level').setValue('error')
+  await flushPromises()
+  expect(rows()).toHaveLength(1)
+  expect(w.find('#lg-pages').exists()).toBe(false)
 })
 
 it('adds a live event only when the filter shows it, and ends with the page', async () => {
@@ -80,5 +100,5 @@ it('drops the answer to an earlier search', async () => {
   await flushPromises()
   late(new Response(JSON.stringify([ev(9, 'warn', 'of the search before')])))
   await flushPromises()
-  expect(rows()).toHaveLength(2)
+  expect(rows()).toHaveLength(100)
 })

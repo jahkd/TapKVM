@@ -138,6 +138,41 @@ struct StartTests {
         #expect(buttons(.button(3)) == 4)
     }
 
+    @Test func aCapturedMouseGivesItsMovementsAndEachButton() {
+        let to = Moved()
+        var size = CGSize(width: 200, height: 100)
+        let c = CapturedMouse(to) { size }
+        c.moved(20, 10)
+        c.button(MouseButton.left, true)
+        c.button(MouseButton.left, true)
+        c.moved(-10, 0)
+        c.wheel(0.5)
+        c.wheel(0.5)
+        c.button(MouseButton.right, true)
+        c.gone()
+        c.gone()
+        size = .zero
+        c.moved(5, 5)
+        #expect(to.log == ["by 0.1 -0.1 0", "by 0.0 0.0 1", "by -0.05 0.0 1", "turn 0.0 0.0 1 1", "by 0.0 0.0 3", "by 0.0 0.0 0"])
+        #expect(!c.active, "only when iPadOS locks the pointer")
+    }
+
+    @Test func aShortcutFreesTheMouseAndCapturesItAgain() async {
+        await b.watching()
+        await b.inControl(#""mouse":"relative""#)
+        #expect(m.stepsOfMouse)
+        _ = m.hardKey("ControlLeft", true)
+        _ = m.hardKey("AltLeft", true)
+        b.e.forget()
+        #expect(m.hardKey("KeyM", true))
+        #expect(m.hardKey("KeyM", false))
+        #expect(!m.stepsOfMouse)
+        #expect(b.prefs.kept["capture-mouse"] == "no")
+        #expect(b.e.calls == ["keysUp"], "the key is not for the source")
+        m.chooseCapture(true)
+        #expect(m.stepsOfMouse)
+    }
+
     @Test func aRealMouseMovesARelativePointerBySteps() async {
         await b.watching()
         await b.inControl(#""mouse":"relative""#)

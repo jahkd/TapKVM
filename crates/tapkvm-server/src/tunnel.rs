@@ -40,6 +40,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tracing::{info, warn};
 
 pub const KEY_ENABLED: &str = "tunnel.enabled";
+/// The routes from Cloudflare that are not from TapKVM, as the audit trail has them (D270).
+const KEY_FOREIGN: &str = "tunnel.foreign_routes";
 /// The tunnel's public hostname, as set in Cloudflare (e.g. kvm.example.com).
 pub const KEY_HOST: &str = "tunnel.host";
 /// Setting: the admin page through the tunnel, for administrators' apps (D185). Off by default.
@@ -158,7 +160,37 @@ async fn watch(app: Arc<App>) {
         if let Some(lost) = check_connection(&app, &mut bad).await {
             warn!("{lost}");
         }
+        if let Some(foreign) = check_routes(&app).await {
+            warn!("{foreign}");
+        }
     }
+}
+
+/// What does Cloudflare tell the tunnel to do (D270)? A route that is not from TapKVM gives one
+/// alert and an entry in the audit trail: somebody else can have access to the owner's account, or
+/// to Cloudflare. The kernel refuses the connection in any case.
+async fn check_routes(app: &App) -> Option<String> {
+    use crate::netctl::NetdRequest;
+    if !enabled(app) {
+        return None;
+    }
+    let r = app.netd.request(&NetdRequest::Tunnel { action: "status".into(), token: None }).await.ok().filter(|r| r.ok)?;
+    let routes: Vec<String> = r.data["foreign_routes"].as_array()?.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+    // In the database: a restart of the server does not tell the same again.
+    let list = routes.join(", ");
+    let known = app.db.setting(KEY_FOREIGN).ok().flatten().unwrap_or_default();
+    if list == known {
+        return None;
+    }
+    let _ = app.db.set_setting_quiet(KEY_FOREIGN, &list);
+    if list.is_empty() {
+        let _ = app.db.audit("system", "", "tunnel.foreign_route", &known, "gone");
+        return None;
+    }
+    let _ = app.db.audit("system", "", "tunnel.foreign_route", &list, "blocked");
+    Some(format!(
+        "remote access: Cloudflare gave the tunnel a route that is not from TapKVM: {list}. This device blocks it. Look at the routes of the tunnel in your Cloudflare account"
+    ))
 }
 
 /// One check. The warning comes at the second bad answer in a row, one time until the

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, shallowRef, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import HintText from '@/components/HintText.vue'
 import PageForm from '@/components/PageForm.vue'
 import ToolButton from '@/components/ToolButton.vue'
@@ -11,6 +12,7 @@ import { fmtTime } from '@/lib/format'
 import { guard } from '@/lib/guard'
 import { runJob } from '@/lib/jobs'
 import { useLoad } from '@/lib/load'
+import { usePaging } from '@/lib/paging'
 import { PKG_RE } from '@/lib/pure.js'
 import { can } from '@/lib/session'
 import { openTerminal } from '@/lib/terminal'
@@ -53,6 +55,7 @@ const pamText = computed(() => (pam.value.installed ? (pam.value.active ? 'priva
 const pk = packages.data
 const checking = shallowRef(false)
 const updates = computed<any[]>(() => pk.value?.updates ?? [])
+const updatePages = usePaging(() => updates.value, { size: 100 })
 const packageChip = computed<[string, string]>(() => {
   const r = pk.value
   if (!r) return ['…', '']
@@ -86,6 +89,7 @@ const install = guard(async () => {
 const bugsTool = computed(() => tool('apt-listbugs'))
 const bugs = useLoad((poll) => api('/api/listbugs', poll ? BACKGROUND : {}), { perm: 'settings.view', now: false, every: (r: any) => (r.running ? 5000 : null) })
 const bugList = computed<any[]>(() => bugs.data.value?.last?.bugs ?? [])
+const bugPages = usePaging(() => bugList.value)
 const bugChip = computed<[string, string]>(() => {
   const r = bugs.data.value
   if (!bugsTool.value.installed) return [notInstalled(), 'warn']
@@ -106,6 +110,7 @@ const filter = shallowRef('')
 const loaded = computed<any[]>(() => modules.data.value?.loaded ?? [])
 const atBoot = computed(() => new Set<string>(modules.data.value?.boot ?? []))
 const shownModules = computed(() => loaded.value.filter((m) => m.name.includes(filter.value.trim())))
+const modulePages = usePaging(() => shownModules.value, { key: () => filter.value })
 const unload = guard(async (name: string) => {
   const v = await ask({ title: `Unload ${name}?`, text: 'Whatever uses this module stops working until the module is loaded again.', action: 'Unload', fields: [{ name: 'persist', label: 'Also do not load it at boot (only if it was added here)', kind: 'check' }] })
   await post('/api/system/modules', { name, load: false, persist: v.persist })
@@ -152,7 +157,7 @@ const loadModule = guard(async () => {
       <div id="pkg-list" class="small mt-2 max-h-40 overflow-y-auto">
         <span v-if="packages.state.value !== 'ready'" class="muted">{{ packages.state.value === 'loading' ? 'Loading…' : `Could not load this list: ${packages.error.value}` }}</span>
         <span v-else-if="!pk.checked" class="muted">No check yet. The daily job runs soon after start, or you can press Check again.</span>
-        <template v-else-if="updates.length"><div v-for="u in updates.slice(0, 200)" :key="u.name"><span class="font-mono">{{ u.name }}</span> <span class="muted">{{ u.version }}</span></div></template>
+        <template v-else-if="updates.length"><div v-for="u in updatePages.rows" :key="u.name"><span class="font-mono">{{ u.name }}</span> <span class="muted">{{ u.version }}</span></div><PageBar id="pkg-pages" :p="updatePages" /></template>
         <template v-else>Everything is up to date (checked {{ fmtTime(pk.checked) }}).</template>
       </div>
       <p v-if="pk" id="pkg-note" class="muted small mt-2">{{ pk.checked ? `Lists refreshed and checked ${fmtTime(pk.checked)}. ` : '' }}{{ pk.terminal ? 'Update and install run in the web terminal so you see the output.' : 'Turn on the web terminal (above) to install and upgrade from here.' }}</p>
@@ -162,7 +167,8 @@ const loadModule = guard(async () => {
         <HintText>apt-listbugs warns about known serious bugs in the updates above before you install them.<template #more>It asks Debian's bug tracker (Lynis DEB-0810). Updates in the web terminal show its warnings too.</template></HintText>
         <div v-if="bugsTool.installed && bugs.data.value" id="lb-list" class="small mt-2 max-h-48 overflow-y-auto">
           <p v-if="bugs.data.value.outcome?.ok === false && !bugs.data.value.running" class="text-red-600">The last check failed: {{ bugs.data.value.outcome.error }}</p>
-          <div v-for="b in bugList" :key="b.id" class="mb-1"><span class="chip" :class="b.severity === 'critical' ? 'err' : 'warn'">{{ b.severity }}</span> <span class="font-mono">{{ b.package }}</span> <a :href="`https://bugs.debian.org/${Number(b.id)}`" target="_blank" rel="noopener noreferrer">#{{ b.id }}</a> {{ b.title }}</div>
+          <div v-for="b in bugPages.rows" :key="b.id" class="mb-1"><span class="chip" :class="b.severity === 'critical' ? 'err' : 'warn'">{{ b.severity }}</span> <span class="font-mono">{{ b.package }}</span> <a :href="`https://bugs.debian.org/${Number(b.id)}`" target="_blank" rel="noopener noreferrer">#{{ b.id }}</a> {{ b.title }}</div>
+          <PageBar id="lb-pages" :p="bugPages" />
           <template v-if="bugs.data.value.last">
             <p v-if="!bugList.length">No critical, grave or serious bugs reported for the {{ bugs.data.value.last.packages || 0 }} pending update(s).</p>
             <p class="muted mt-1">Checked {{ fmtTime(bugs.data.value.last.at) }}.</p>
@@ -178,8 +184,9 @@ const loadModule = guard(async () => {
       <div class="row"><h2 class="!m-0">Kernel modules</h2><span id="mod-count" class="muted small"><template v-if="modules.data.value">{{ loaded.length }} loaded{{ atBoot.size ? `, ${atBoot.size} at boot from here` : '' }}</template></span><span class="flex-1" /><label class="small muted" for="mod-filter">Filter</label><input id="mod-filter" v-model="filter" class="field w-40 py-1" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><button v-if="can('system.manage')" id="mod-load" class="btn btn-sm" type="button" @click="loadModule">Load…</button></div>
       <p class="muted small mt-1">You cannot unload the modules that HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need from here. Changes need elevation and are audited.</p>
       <DataTable id="mod-table" class="mt-2 max-h-80 overflow-y-auto" :heads="['Module', 'Size', 'Used by', '']" :count="shownModules.length" :state="modules.state.value" :error="modules.error.value" empty="No modules match.">
-        <tr v-for="m in shownModules" :key="m.name"><td class="font-mono">{{ m.name }} <span v-if="atBoot.has(m.name)" class="chip">at boot</span></td><td>{{ Math.round(m.size / 1024) }} KB</td><td>{{ m.used_by }}</td><td class="actions"><span v-if="m.protected" class="muted small">needed by TapKVM</span><button v-else-if="can('system.manage')" class="btn btn-sm" type="button" @click="unload(m.name)">Unload</button></td></tr>
+        <tr v-for="m in modulePages.rows" :key="m.name"><td class="font-mono">{{ m.name }} <span v-if="atBoot.has(m.name)" class="chip">at boot</span></td><td>{{ Math.round(m.size / 1024) }} KB</td><td>{{ m.used_by }}</td><td class="actions"><span v-if="m.protected" class="muted small">needed by TapKVM</span><button v-else-if="can('system.manage')" class="btn btn-sm" type="button" @click="unload(m.name)">Unload</button></td></tr>
       </DataTable>
+      <PageBar id="mod-pages" :p="modulePages" />
     </div>
   </div>
 </template>

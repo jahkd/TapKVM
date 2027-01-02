@@ -90,6 +90,16 @@ pub const AUTOMATIONS: &[Automation] = &[
         link: Some("#settings/network"),
     },
     Automation {
+        id: "tunnel_watch",
+        title: "Watch the Cloudflare tunnel",
+        what: "Every 3 minutes, looks at the routes that Cloudflare gives the tunnel and at its connection. Warns about a route that is not from TapKVM.",
+        ctl: Ctl::Linked(|app| {
+            let on = crate::tunnel::enabled(app);
+            (on, if on { "on (remote access is on)".into() } else { "off (remote access is off)".into() })
+        }),
+        link: Some("#settings/network"),
+    },
+    Automation {
         id: "usb_mount",
         title: "Mount USB drives",
         what: "Mounts the USB drives you chose to use whenever they are plugged in, safely (nothing on them can run).",

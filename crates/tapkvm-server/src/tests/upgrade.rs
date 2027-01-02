@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
 /// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
-const LAST_RELEASE: &str = "1.7.2";
+const LAST_RELEASE: &str = "1.7.3";
 /// A setting that only a later version has.
 const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";

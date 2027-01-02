@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import PageForm from '@/components/PageForm.vue'
 import { download, ensureElevated } from '@/lib/actions'
@@ -11,6 +12,7 @@ import { dropFile, fileUrl } from '@/lib/files'
 import { guard } from '@/lib/guard'
 import { showInfo } from '@/lib/info'
 import { useLoad } from '@/lib/load'
+import { usePaging } from '@/lib/paging'
 import { can, session } from '@/lib/session'
 import { clock } from '@/lib/status'
 
@@ -19,6 +21,7 @@ const users = useLoad(() => api('/api/ssh/users'), { perm: 'ssh.manage', now: se
 // Opening the page never asks for the code: the card offers to unlock.
 const locked = computed(() => mayManage && !users.data.value && session.elevatedUntil <= clock.value)
 const list = computed<any[]>(() => users.data.value?.users ?? [])
+const userPages = usePaging(() => list.value)
 const unlock = guard(async () => { await ensureElevated(); await users.load() })
 watch(locked, (l) => { if (!l && !users.data.value) void users.load() })
 
@@ -27,6 +30,7 @@ const PASSWORD: Field = { name: 'linux_password', label: '', kind: 'password', r
 // ---- SSH keys of one account
 const keysOf = shallowRef('')
 const keys = shallowRef<any>(null)
+const keyPages = usePaging<any>(() => keys.value?.keys, { key: () => keysOf.value })
 const keyText = shallowRef('')
 const keyFile = useTemplateRef<HTMLInputElement>('keyFile')
 const loadKeys = guard(async (user: string) => {
@@ -133,19 +137,21 @@ async function saveSshd() {
       <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1" /><button v-if="mayManage" id="lx-add" class="btn btn-sm" type="button" @click="addUser">Add Linux user…</button></div>
       <p v-if="locked" class="mt-2"><button id="lx-unlock" class="btn btn-sm" type="button" @click="unlock">Unlock to show Linux users</button> <span class="muted small">Needs your authenticator code (or password).</span></p>
       <DataTable v-else id="lx-table" class="mt-2" fold="wide" :heads="['User', 'UID', 'Home', 'sudo', 'Passwordless sudo', 'SSH keys', '']" :count="list.length" :state="mayManage ? users.state.value : 'denied'" :error="users.error.value" empty="No Linux login accounts found.">
-        <tr v-for="u in list" :key="u.name" class="clickable" @click="rowClick($event, u.name)">
+        <tr v-for="u in userPages.rows" :key="u.name" class="clickable" @click="rowClick($event, u.name)">
           <td class="font-mono">{{ u.name }}</td><td>{{ u.uid }}</td><td class="small font-mono">{{ u.home }}</td><td>{{ u.sudo ? 'yes' : '–' }}</td>
           <td><template v-if="u.uid === 0">–</template><label v-else class="check"><input type="checkbox" :aria-label="`Passwordless sudo for ${u.name}`" :checked="u.nopasswd" @change="setSudo(u, $event.target as HTMLInputElement)"> {{ u.nopasswd ? 'on' : 'off' }}</label></td>
           <td>{{ u.keys }}</td>
           <td class="actions"><button class="btn btn-sm" type="button" @click="loadKeys(u.name)">Keys</button><button class="btn btn-sm" type="button" @click="setPassword(u.name)">Set password</button><button v-if="u.uid >= 1000" class="btn btn-sm btn-danger" type="button" @click="removeUser(u.name)">Delete</button></td>
         </tr>
       </DataTable>
+      <PageBar id="lx-pages" :p="userPages" />
     </div>
     <div v-if="keys" id="keys-card" class="card wide" data-section="keys">
       <div class="row"><h2 class="!m-0">SSH keys of <span class="font-mono">{{ keysOf }}</span></h2><span class="flex-1" /><button id="keys-download" class="btn btn-sm" type="button" @click="downloadKeys">Download authorized_keys</button><button id="keys-gen" class="btn btn-sm" type="button" @click="generate">Generate keypair…</button></div>
       <DataTable id="keys-table" class="mt-2" fold="wide" :heads="['Type', 'Fingerprint', 'Comment', 'Options', '']" :count="keys.keys.length" :empty="`No keys in ${keys.path}`">
-        <tr v-for="k in keys.keys" :key="k.fingerprint"><td class="small font-mono">{{ k.type }}</td><td class="small font-mono">{{ k.fingerprint }}</td><td>{{ k.comment }}</td><td class="small muted font-mono">{{ k.options }}</td><td class="actions"><button class="btn btn-sm btn-danger" type="button" @click="removeKey(k.fingerprint)">Remove</button></td></tr>
+        <tr v-for="k in keyPages.rows" :key="k.fingerprint"><td class="small font-mono">{{ k.type }}</td><td class="small font-mono">{{ k.fingerprint }}</td><td>{{ k.comment }}</td><td class="small muted font-mono">{{ k.options }}</td><td class="actions"><button class="btn btn-sm btn-danger" type="button" @click="removeKey(k.fingerprint)">Remove</button></td></tr>
       </DataTable>
+      <PageBar id="keys-pages" :p="keyPages" />
       <PageForm id="keys-add" class="mt-3" :submit="addKeys">
         <label class="label" for="keys-text">Add public keys: paste them or choose a .pub file</label>
         <textarea id="keys-text" v-model="keyText" class="field w-full font-mono text-xs" name="keys" rows="3" placeholder="ssh-ed25519 AAAA… user@host" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />

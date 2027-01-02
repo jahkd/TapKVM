@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import HintText from '@/components/HintText.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import PageForm from '@/components/PageForm.vue'
@@ -11,6 +12,7 @@ import { fmtTime } from '@/lib/format'
 import { guard } from '@/lib/guard'
 import { SYSTEM_UPDATES, askRestart } from '@/lib/jobs'
 import { useLoad } from '@/lib/load'
+import { usePaging } from '@/lib/paging'
 import { followTask } from '@/lib/notices'
 import { fromOldLink } from '@/lib/pages'
 import { fmtDur, jobsPoll, suChip, suDay, suDayKey, suMoves, suNoChanges, suRows, suRunKey, suWaiting } from '@/lib/pure.js'
@@ -26,6 +28,7 @@ const helper = computed(() => d.value?.helper ?? {})
 const waiting = computed(() => (d.value ? suWaiting(d.value, fmtTime) : null))
 const chip = computed<string[]>(() => (su.stale.value ? ['no answer', 'warn'] : d.value ? suChip(d.value) : [su.state.value === 'failed' ? 'no answer' : '…', su.state.value === 'failed' ? 'warn' : '']))
 const changes = computed<any[]>(() => helper.value.run?.changes ?? [])
+const changePages = usePaging(() => changes.value)
 const both = () => Promise.all([jobs.load(), su.load()])
 const nextText = (j: any) => (j.next == null ? '–' : j.next <= clock.value / 1000 ? 'soon' : fmtTime(j.next))
 const took = (ms: number) => (ms < 60_000 ? `${ms} ms` : fmtDur(ms / 1000))
@@ -150,8 +153,9 @@ watch(() => (d.value && !helper.value.error ? suRunKey(d.value) : undefined), (k
       <details class="mt-3">
         <summary class="cursor-pointer">Packages of the last run</summary>
         <DataTable id="su-changes" class="mt-1" :heads="['Package', 'Before', 'Now']" :count="changes.length" :state="su.state.value" :error="su.error.value" :empty="d ? suNoChanges(d) : ''">
-          <tr v-for="c in changes" :key="c.name"><td class="font-mono">{{ c.name }}</td><td class="small">{{ c.old || 'new package' }}</td><td class="small">{{ c.new || 'removed' }}</td></tr>
+          <tr v-for="c in changePages.rows" :key="c.name"><td class="font-mono">{{ c.name }}</td><td class="small">{{ c.old || 'new package' }}</td><td class="small">{{ c.new || 'removed' }}</td></tr>
         </DataTable>
+        <PageBar id="su-pages" :p="changePages" />
       </details>
       <details id="su-log-box" class="mt-2" @toggle="logOpen = ($event.target as HTMLDetailsElement).open">
         <summary class="cursor-pointer">Log</summary>

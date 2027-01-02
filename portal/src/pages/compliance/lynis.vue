@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import HintText from '@/components/HintText.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import { BACKGROUND, api, post } from '@/lib/api'
@@ -12,6 +13,7 @@ import { fmtTime } from '@/lib/format'
 import { guard } from '@/lib/guard'
 import { runJob } from '@/lib/jobs'
 import { useLoad } from '@/lib/load'
+import { usePaging } from '@/lib/paging'
 import { LYNIS_NOTE, lynisCheck, lynisNote } from '@/lib/pure.js'
 import { can } from '@/lib/session'
 import { loadTools, notInstalled } from '@/lib/tools'
@@ -65,6 +67,7 @@ const findings = computed<any[]>(() => {
     default: return unanswered.value.filter((f) => f.kind === filter.value)
   }
 })
+const pages = usePaging(() => findings.value, { key: () => filter.value })
 
 let timer = 0
 onScopeDispose(() => clearTimeout(timer))
@@ -145,9 +148,9 @@ const save = () => saveFile(new Blob([r.value.raw], { type: 'text/plain' }), `ly
         <div id="ly-filter" class="tabs" role="tablist"><button v-for="[key, name] in FILTERS" :key="key" type="button" role="tab" :aria-selected="filter === key" :class="{ active: filter === key }" @click="filter = key">{{ name }}</button></div>
       </div>
       <DataTable id="ly-table" class="mt-2" fold="wide" :heads="handled ? ['Test', 'Finding', 'How TapKVM answers it'] : ['Test', 'Finding', 'Details', 'Solution', '']" :count="findings.length" :state="scan.state.value" :error="scan.error.value" empty="Nothing here. Run a scan to see findings.">
-        <template v-if="handled"><tr v-for="(f, i) in findings" :key="i"><td class="font-mono">{{ f.id }}</td><td>{{ f.text }}</td><td class="small">{{ f.why }}</td></tr></template>
+        <template v-if="handled"><tr v-for="(f, i) in pages.rows" :key="i"><td class="font-mono">{{ f.id }}</td><td>{{ f.text }}</td><td class="small">{{ f.why }}</td></tr></template>
         <template v-else>
-          <tr v-for="(f, i) in findings" :key="`${f.id}-${i}`">
+          <tr v-for="(f, i) in pages.rows" :key="`${f.id}-${i}`">
             <td><a :href="`https://cisofy.com/lynis/controls/${encodeURIComponent(f.id)}/`" target="_blank" rel="noopener noreferrer" class="font-mono">{{ f.id }}</a></td>
             <td>{{ f.text }}<div v-if="accepted[f.id]" class="muted small">accepted by {{ accepted[f.id].by }}, {{ fmtTime(accepted[f.id].at) }}: {{ accepted[f.id].note }}</div></td>
             <td class="small">{{ f.details }}</td>
@@ -156,6 +159,7 @@ const save = () => saveFile(new Blob([r.value.raw], { type: 'text/plain' }), `ly
           </tr>
         </template>
       </DataTable>
+      <PageBar id="ly-pages" :p="pages" />
       <HintText>Each ID links to Lynis's own explanation of the test.<template #more>Accepting a risk needs a reason and elevated mode. The audit trail records it, and you can withdraw it. <i>New</i> and <i>Resolved</i> compare with the scan before this one.</template></HintText>
     </div>
   </div>

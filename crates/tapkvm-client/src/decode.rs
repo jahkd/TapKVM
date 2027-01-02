@@ -13,6 +13,12 @@ mod rows;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod slices;
+// Its steps are also in the tests of the other systems, with a stand-in for the kernel.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod v4l2;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+mod v4l2_sys;
 #[cfg(target_os = "linux")]
 mod vaapi_sys;
 // Also in the tests of the other systems, with stand-ins for the functions of macOS.
@@ -42,6 +48,9 @@ const D3D11: &str = "d3d11";
 /// The same on Linux: VA-API.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const VAAPI: &str = "vaapi";
+/// The third way on Linux: the decoder of an ARM board.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const V4L2: &str = "v4l2";
 
 /// Video decoding on *Automatic*: does it use the graphics chip on Windows? `false`: software.
 /// *Hardware* in the preferences uses the chip in both cases.
@@ -97,7 +106,7 @@ pub type Size = (usize, usize);
 /// A decoder. Each picture is RGBA, opaque. All decoders follow the colours of the stream by
 /// the same rule (`tapkvm_proto::yuv`).
 pub trait Decoder: Send {
-    /// The name for the box: `openh264`, `vulkan`, `d3d11`, `vaapi` or `videotoolbox`.
+    /// The name for the box: `openh264`, `vulkan`, `d3d11`, `vaapi`, `v4l2` or `videotoolbox`.
     fn id(&self) -> &'static str;
     /// The name in the statistics.
     fn label(&self) -> String;

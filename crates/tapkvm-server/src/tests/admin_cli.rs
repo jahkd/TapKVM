@@ -397,6 +397,7 @@ async fn the_command_line_talks_to_the_running_server() {
     let t = send(&sock, Ctl::Tools { enable: Some(vec![]), once: false }).await.unwrap();
     assert_eq!(t["enabled"], json!(["fail2ban", "needrestart", "libpam-tmpdir"]));
     assert_eq!(t["unsupported"], json!(["apt-listbugs"]));
+    assert!(!t["kept"].as_array().unwrap().contains(&json!("sysctl_harden")), "only the installer, on a new device: {t}");
     // The job's own record (not a setting): its last run set back to 0.
     let last_run = "job.hardening.last";
     assert_eq!(app.db.setting(last_run).unwrap().as_deref(), Some("0"), "the daily job runs now");

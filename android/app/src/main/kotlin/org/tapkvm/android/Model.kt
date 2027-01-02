@@ -75,7 +75,7 @@ data class StreamInfo(
     val recording: Int? = null,
     /** Who holds control, "" for nobody. */
     val controller: String = "",
-    /** The box shows the source a mouse that moves by steps, as a plugged-in one (for DVRs). */
+    /** The box shows the source a mouse that moves by steps, as a plugged-in one. */
     val relative: Boolean = false,
     /** This account may change the mouse type, while it is in control. */
     val mayMouse: Boolean = false,

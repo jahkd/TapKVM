@@ -938,6 +938,7 @@ export function tunnelState(r) {
   if (left) return s("warn", "off, but the tunnel still has a token");
   if (h.available === false) return s("", "not available on this CPU");
   if (!r.enabled) return s("", "off");
+  if (h.foreign_routes?.length) return s("err", "unknown route from Cloudflare");
   if (h.connected) return s("ok", "connected");
   if (!h.running) return s("warn", "not running");
   return h.connected === false ? s("warn", "connecting") : s("", "running");

@@ -846,6 +846,10 @@ async fn recording_writes_a_matroska_file() {
     };
     assert_eq!(st["status"]["active"], false, "{st}");
     assert!(st["files"].as_array().unwrap().iter().any(|f| f["name"] == name.as_str()));
+    let (shown, total) = (st["files"].as_array().unwrap().len() as u64, st["total"].as_u64().unwrap());
+    assert_eq!((shown, &st["offset"]), (total.min(200), &json!(0)));
+    let past = a.get("/api/recording?offset=5000&limit=1").await.json;
+    assert_eq!(past["files"].as_array().unwrap().len(), 1, "after the end: the last page");
     let dl = a.get(&format!("/api/recording/download?name={name}")).await;
     assert_eq!(&dl.body[..4], &[0x1a, 0x45, 0xdf, 0xa3], "EBML magic");
     assert!(dl.body.len() > 200);

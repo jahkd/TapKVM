@@ -177,6 +177,21 @@ page is open, with graphs of the last minutes:
 
 A bar turns amber at 75 % and red at 90 %.
 
+More cards give the state of the other pages. You see only the cards for which
+your account has the permission:
+
+| Card | What it shows |
+|---|---|
+| **Security checks** | How many checks are OK, and the three most important ones that are not |
+| **Network protection** | The firewall, remote access through the tunnel, and a route from Cloudflare that is not from TapKVM |
+| **System health** | The result of the health checks, and each warning |
+| **Keyboard and mouse** | If remote control is ready, who has control, and the firmware of the adapter |
+| **Updates** | The version of TapKVM, the newest release, and the updates of the system |
+| **Backup** | The schedule, the last backup and its result |
+| **Jobs** | The jobs that failed, and the next one |
+| **Tasks and alerts** | The five newest ones |
+| **Last changes** | The six newest entries of the audit trail |
+
 **Settings, System and Security checks have sub-pages**, listed under them in
 the sidebar when you open one:
 
@@ -1168,7 +1183,8 @@ The Findings card has these tabs:
 The page is evidence for a SOC 2 audit, not a certificate.
 
 On a new device, the installer installs these tools, if its operating system
-has packages for them (skip with `--no-security-tools`).
+has packages for them (skip with `--no-security-tools`). On a new device, it
+also turns on the kernel protections and blocks unused network protocols.
 `sudo tapkvm-server admin tools status` shows what is installed. Some checks
 come from the Lynis suggestions. Each has a *Fix* that installs the tool if it
 is missing:

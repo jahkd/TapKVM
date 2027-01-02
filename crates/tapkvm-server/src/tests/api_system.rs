@@ -419,6 +419,9 @@ async fn the_file_manager() {
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let l = a.get("/api/files/list?path=/home/pi").await;
     assert_eq!((l.status, l.json["entries"][0]["name"].as_str()), (S::OK, Some("a.txt")));
+    assert_eq!(a.get("/api/files/list?path=/home/pi&offset=-1").await.status, S::BAD_REQUEST);
+    a.get("/api/files/list?path=/home/pi&offset=100&limit=50").await;
+    assert_eq!(n.sent("list_dir").last().unwrap()["page"], json!({ "offset": 100, "limit": 50 }));
     let (st, h, _) = get_headers(&a, "/api/files/download?path=/home/pi/notes.txt").await;
     assert_eq!(st, S::OK);
     assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().contains("notes.txt"));

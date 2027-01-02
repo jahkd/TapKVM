@@ -1,1 +1,0 @@
-import{o as e}from"./app-DuEx0w_-.js";async function t(){for(let t=0;t<4;t++)try{return await e(`/api/firewall/confirm`,{}),!0}catch{await new Promise(e=>setTimeout(e,3e3))}return!1}export{t};

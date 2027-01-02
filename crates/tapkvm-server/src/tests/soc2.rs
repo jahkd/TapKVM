@@ -529,6 +529,7 @@ const CLI_READS: &[&str] = &[
     "edid",
     "pipeline",
     "fingerprint",
+    "tunnel-guard",
     "name",
     "remote-access",
     "os",

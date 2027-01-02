@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef, useTemplateRef, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
+import PageBar from '@/components/PageBar.vue'
 import HintText from '@/components/HintText.vue'
 import KeyValues from '@/components/KeyValues.vue'
 import PageForm from '@/components/PageForm.vue'
@@ -14,6 +15,7 @@ import { upload, viewFile } from '@/lib/files'
 import { fmtTime } from '@/lib/format'
 import { guard } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
+import { usePaging, useServerPages } from '@/lib/paging'
 import { loadLocations, useFolder } from '@/lib/locations'
 import { BACKUP_KIND, SHARE_VERSIONS, fmtBytes, gbOf, shareProblem, wearNote } from '@/lib/pure.js'
 import { can } from '@/lib/session'
@@ -87,6 +89,7 @@ const removeShare = guard(async (name: string) => {
 // ---- Backups
 const backups = useLoad((poll) => api('/api/backups', poll ? BACKGROUND : {}), { perm: 'settings.view', every: (r: any) => (r.running ? 2000 : null) })
 const bk = backups.data
+const backupPages = usePaging<any>(() => bk.value?.backups)
 const bkChip = computed<[string, string]>(() => {
   const r = bk.value
   if (!r) return ['…', '']
@@ -181,8 +184,11 @@ async function saveSchedule() {
 }
 
 // ---- Recordings
-const rec = useLoad((poll) => api('/api/recording', poll ? BACKGROUND : {}), { perm: 'dashboard.view', every: (r: any) => (r.status.active ? 5000 : null) })
+// eslint-disable-next-line @typescript-eslint/no-use-before-define -- the list and its pages need each other
+const rec = useLoad((poll) => api(`/api/recording?${filePages.query}`, poll ? BACKGROUND : {}), { perm: 'dashboard.view', every: (r: any) => (r.status.active ? 5000 : null), now: false })
 const files = computed<any[]>(() => rec.data.value?.files ?? [])
+const filePages = useServerPages(() => rec.data.value, () => rec.load(), { size: 50, rows: () => files.value.length })
+void rec.load()
 const recFolder = useFolder('tapkvm/recordings', { ram: true })
 const minutes = shallowRef<number | ''>('')
 let folderSet = false
@@ -247,12 +253,13 @@ const FOLDER = { 'maxlength': 200, 'pattern': '(?!.*\\.\\.).*', 'data-rule': 'A 
       <div class="row mt-2"><button v-if="manage" id="bk-create" class="btn btn-primary" type="button" :disabled="!!bk?.running" @click="createBackup">Back up now</button><span class="muted small">{{ bk?.running ? `A ${bk.running.kind} backup is being made (started ${fmtTime(bk.running.started)})…` : bk?.last_error ? `Last error: ${bk.last_error}` : '' }}</span></div>
       <p v-if="bk" class="small muted mt-1">Folder: {{ bk.dir }}</p>
       <DataTable id="bk-table" class="mt-2" fold="wide" :heads="['Made', 'Kind', 'TapKVM', 'Size', 'Opens', '']" :count="bk?.backups.length ?? 0" :state="backups.state.value" :error="backups.error.value" empty="No backups in this folder yet. Use Back up now, or set a schedule below.">
-        <tr v-for="b in bk?.backups" :key="b.name">
+        <tr v-for="b in backupPages.rows" :key="b.name">
           <td>{{ fmtTime(b.created) }}<div class="muted small font-mono">{{ b.name }}</div></td><td>{{ (BACKUP_KIND as any)[b.kind] || b.kind }}</td><td>{{ b.version || '?' }}</td><td>{{ fmtBytes(b.size) }}</td>
           <td><span v-if="b.damaged" class="chip err">damaged</span><span v-else-if="!b.encrypted" class="chip warn">not encrypted (older)</span><template v-else-if="b.this_device">{{ b.recovery ? 'here, or with the passphrase' : 'only on this device' }}</template><template v-else-if="b.recovery">with its passphrase</template><span v-else class="chip err">only on the device that made it</span></td>
           <td class="actions"><template v-if="manage"><button class="btn btn-sm" type="button" @click="getBackup(b.name)">Download</button><button class="btn btn-sm btn-danger" type="button" @click="restoreBackup(b)">Restore</button><button class="btn btn-sm btn-danger" type="button" @click="deleteBackup(b.name)">Delete</button></template></td>
         </tr>
       </DataTable>
+      <PageBar id="bk-pages" :p="backupPages" />
       <template v-if="manage">
         <h3>Add a backup to the list</h3>
         <HintText>A <code>.tapkvmbak</code> file you downloaded earlier, from this device or another one.<template #more>It is kept here like a backup made by hand (never deleted automatically) and can then be restored, downloaded or deleted from the list. A backup from another device needs its recovery passphrase to restore.</template></HintText>
@@ -299,6 +306,7 @@ const FOLDER = { 'maxlength': 200, 'pattern': '(?!.*\\.\\.).*', 'data-rule': 'A 
       <DataTable id="rec-table" class="mt-2" fold="wide" :heads="['File', 'Size', 'Modified', '']" :count="files.length" :state="rec.state.value" :error="rec.error.value" empty="No recordings yet.">
         <tr v-for="f in files" :key="f.name"><td class="small font-mono">{{ f.name }}</td><td>{{ fmtBytes(f.size) }}</td><td>{{ fmtTime(f.modified) }}</td><td class="actions"><template v-if="can('recording.manage')"><button class="btn btn-sm" type="button" @click="viewFile({ title: f.name, url: recUrl('view', f.name), name: f.name, size: f.size })">Watch</button><button class="btn btn-sm" type="button" @click="download(recUrl('download', f.name))">Download</button><button class="btn btn-sm btn-danger" type="button" @click="deleteRecording(f.name)">Delete</button></template></td></tr>
       </DataTable>
+      <PageBar id="rec-pages" :p="filePages" />
     </div>
   </div>
 </template>

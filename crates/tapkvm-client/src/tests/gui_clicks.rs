@@ -412,7 +412,7 @@ fn the_control_menu_while_watching_and_while_controlling() {
     // The mouse type: only with the permission, and asked first.
     assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("Your account may not change it"));
     a.shared.lock().unwrap().tune.as_mut().unwrap().may_mouse = true;
-    w.menu(&mut a, "Control", &["Mouse type", "Relative (like a plugged-in mouse, for DVRs)"]);
+    w.menu(&mut a, "Control", &["Mouse type", "Relative (like a plugged-in mouse, for almost any source)"]);
     assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::MouseMode("relative")), .. })));
     a.dialog = None;
     kvm(&a, |k| k.mode = "relative".into());

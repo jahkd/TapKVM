@@ -206,7 +206,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "firewall_check",
         title: "Firewall check",
-        what: "While the firewall is on, checks every 10 seconds that its rules match the enabled features and reapplies them if not.",
+        what: "While the firewall is on, changes its rules within 10 seconds after a feature goes on or off. Every 5 minutes, puts them back if something removed them.",
         choices: &[],
         default: "",
         run_perm: Perm::SecurityManage,

@@ -105,6 +105,7 @@ mod netd_tunnel;
 mod netd_usb;
 mod ogg;
 mod os_updates;
+mod page;
 mod perm;
 mod pipeline;
 mod plain;
@@ -239,6 +240,10 @@ enum Cmd {
     /// Print `on` or `off`: is remote access (the Cloudflare tunnel) turned on in the saved
     /// settings? For the installer and the packages. It changes nothing (D159).
     RemoteAccess,
+    /// For the unit of the tunnel: does the kernel refuse this process the addresses of the box and
+    /// its network? If not, it ends with an error, and the tunnel does not start (D270).
+    #[command(hide = true)]
+    TunnelGuard,
     /// Print the name to reach this box by: `<hostname>.<the router's domain>`,
     /// or `<hostname>.local` when the router advertises no domain.
     Name,
@@ -390,6 +395,10 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
 /// the fuzz targets (fuzz/) can reach its parsers.
 pub fn main_entry() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    // Before the config file: the sandbox of the tunnel hides it.
+    if let Cmd::TunnelGuard = cli.cmd {
+        return netd_tunnel::guard().map_err(anyhow::Error::msg);
+    }
     config::set_config_path(&cli.config);
     let _ = tapkvm_reach::tls::provider().install_default();
     // Two workers are plenty, and keep memory low on a 512 MB Pi Zero W.
@@ -604,6 +613,7 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Cmd::TunnelGuard => netd_tunnel::guard().map_err(anyhow::Error::msg),
         Cmd::RemoteAccess => {
             let v = db::setting_in_file(&cfg.db_path(), tunnel::KEY_ENABLED)?;
             println!("{}", if matches!(v.as_deref(), Some("1" | "true")) { "on" } else { "off" });

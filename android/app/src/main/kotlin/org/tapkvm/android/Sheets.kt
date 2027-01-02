@@ -605,7 +605,7 @@ private fun MouseType(m: AppModel) {
             else -> "Your account may not change it."
         },
     )
-    Choice(listOf(false, true), m.stream.relative, { if (it) "Relative (like a plugged-in mouse, for DVRs)" else "Absolute (lands where you point)" }, m::askMouseType, enabled = may)
+    Choice(listOf(false, true), m.stream.relative, { if (it) "Relative (like a plugged-in mouse, for almost any source)" else "Absolute (lands where you point, best for a computer)" }, m::askMouseType, enabled = may)
     if (!m.stream.relative) return
     Toggle(Icons.Outlined.Mouse, "Capture the mouse", m.captureMouse) { m.chooseCapture(!m.captureMouse) }
     Small("For a real mouse on this device. Turn it off if you use this device over VNC or another remote desktop.")

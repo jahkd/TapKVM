@@ -29,6 +29,14 @@ pub struct Gpu {
     pub model: Option<String>,
 }
 
+impl Gpu {
+    /// One line for the log.
+    pub fn for_log(&self) -> String {
+        let driver = if self.driver.is_empty() { "no driver" } else { &self.driver };
+        format!("{} ({:04x}:{:04x}, {driver}, {})", self.name(), self.vendor, self.device, self.node.as_deref().unwrap_or("no render node"))
+    }
+}
+
 /// Navi 24: the only Radeon since 2012 that decodes H.264 and has no encoder.
 const NO_ENCODER: [u16; 5] = [0x7421, 0x7422, 0x7423, 0x7424, 0x743f];
 
@@ -265,6 +273,8 @@ fn gpu_reason(g: &Gpu, f: &Facts, found: &Found) -> Option<String> {
                 ),
             })
         }
+        // Another maker: its VA-API encoder can work too.
+        _ if g.node.as_ref().is_some_and(|n| found.nodes.contains(n)) => None,
         _ => Some("TapKVM knows no video encoder in this graphics chip.".into()),
     }
 }
@@ -362,6 +372,16 @@ pub mod tests {
         assert!(r[0].contains("nouveau cannot encode"), "{r:?}");
         assert!(r[1].contains("no driver for this GPU") && r[2].contains("no driver for this GPU"));
         assert!(r[3].contains("no render node") && r[4].contains("knows no video encoder"));
+
+        // A chip of another maker with an encoder that works has nothing missing.
+        let root = tree("other");
+        add_gpu(&root, "0000:01:00.0", 0x1d17, 0x3a04, "zx", Some("renderD128"));
+        let f = Facts::read(&root);
+        assert!(why(&f, &[], &[], &["va"], "apt")[0].contains("knows no video encoder"));
+        assert!(why(&f, &[Encoder::Va], &["/dev/dri/renderD128"], &["va"], "apt").is_empty());
+        let line = f.gpus[0].for_log();
+        assert!(line.contains("1d17:3a04, zx, /dev/dri/renderD128"), "{line}");
+        let _ = std::fs::remove_dir_all(&root);
 
         // Root may read each file, so the tests in containers set the field.
         let root = tree("perm");

@@ -409,6 +409,26 @@ pub fn desired(app: &App) -> Plan {
     Plan { auto: auto_rules(app), custom: custom_rules(app), ..Default::default() }
 }
 
+/// The Jobs page shows when the rules changed last, and how it ended. The warning of a failure is
+/// an alert already, so this is the record alone.
+fn note_run(app: &App, ok: bool, text: &str) {
+    crate::jobs::record_at(app, "firewall_check", ok, text, 0, "schedule", crate::db::unix_now());
+}
+
+/// The warning for rules that the system refused, one time for each reason. The loop tries again
+/// each few seconds. Without the warning, a firewall that is "on" protects nothing and nobody knows.
+fn new_failure(last: &mut Option<String>, on: bool, why: String) -> Option<String> {
+    if last.as_ref() == Some(&why) {
+        return None;
+    }
+    let text = match on {
+        true => format!("the firewall is on, but its rules could not be applied: {why}"),
+        false => format!("the firewall is off, but its rules could not be removed: {why}"),
+    };
+    *last = Some(why);
+    Some(text)
+}
+
 /// Keep the applied ruleset in step with the settings: at start, and whenever
 /// a feature that has a port is switched on or off. Changes made here are
 /// consequences of settings an admin already changed (and that were audited
@@ -419,6 +439,7 @@ pub async fn run(app: Arc<App>) {
         return;
     }
     let mut applied: Option<(bool, Plan)> = None;
+    let mut failed = None;
     let mut tick = 0u32;
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(if applied.is_none() { 2 } else { 10 })).await;
@@ -446,10 +467,19 @@ pub async fn run(app: Arc<App>) {
         let r = app.netd.request(&NetdRequest::FirewallApply { enabled: want.0, plan: want.1.clone(), confirm_secs: 0 }).await;
         match r {
             Ok(r) if r.ok => {
-                tracing::info!("{}", if want.0 { "firewall rules updated to match the settings" } else { "firewall removed (it is off)" });
+                let done = if want.0 { "firewall rules updated to match the settings" } else { "firewall removed (it is off)" };
+                tracing::info!("{done}");
+                note_run(&app, true, done);
                 applied = Some(want);
+                failed = None;
             }
-            Ok(r) => tracing::debug!("firewall: {}", r.error.unwrap_or_default()),
+            Ok(r) => {
+                if let Some(text) = new_failure(&mut failed, want.0, r.error.unwrap_or_default()) {
+                    tracing::warn!("{text}");
+                    note_run(&app, false, &text);
+                }
+            }
+            // The helper restarts, for example at an update: the next try is in some seconds.
             Err(e) => tracing::debug!("firewall: {e}"),
         }
     }
@@ -457,6 +487,18 @@ pub async fn run(app: Arc<App>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rules_that_fail_give_one_warning_for_each_reason() {
+        let mut last = None;
+        let text = new_failure(&mut last, true, "nft: no kernel support".into()).unwrap();
+        assert!(text.contains("is on") && text.contains("no kernel support"), "{text}");
+        let e = crate::events::Event { ts: 0, level: "WARN".into(), source: "firewall".into(), message: text };
+        assert_eq!(crate::bell::alert_for(&e), Some((crate::perm::Perm::SecurityManage, "warn")));
+        assert_eq!(new_failure(&mut last, true, "nft: no kernel support".into()), None, "tried each few seconds, said once");
+        assert!(new_failure(&mut last, true, "another reason".into()).is_some());
+        assert!(new_failure(&mut None, false, "busy".into()).unwrap().contains("is off"));
+    }
+
     #[test]
     fn rules_json_longer_than_the_limit_is_refused_before_parsing() {
         // Whitespace is valid JSON, so the length alone decides.

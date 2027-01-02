@@ -169,6 +169,9 @@ final class AppModel {
     /// The box that opens at the start, by its certificate. Empty: the list.
     private var defaultKey = ""
 
+    /// The relative mouse type captures a real mouse at an iPad (D274).
+    private(set) var captureMouse = true
+
     @ObservationIgnored private var keysDown: Set<String> = []
     /// The key of the shortcut that gave control back: its release is not for the source.
     @ObservationIgnored private var released: String?
@@ -185,6 +188,7 @@ final class AppModel {
         self.system = system
         defaultKey = prefs.get("default-box")
         theme = Theme(rawValue: prefs.get("theme")) ?? .auto
+        captureMouse = prefs.get("capture-mouse") != "no"
         fit = Fit(rawValue: prefs.get("fit")) ?? .stretch
         decoding = Decoding(rawValue: prefs.get("decoding")) ?? .automatic
         engine.ask("videoDecoding", ["choice": decoding.rawValue])
@@ -329,8 +333,17 @@ final class AppModel {
 
     // MARK: a real keyboard and mouse (D233)
 
+    /// A real mouse sends movements, and not places.
+    var stepsOfMouse: Bool { stream.relative && captureMouse }
+
+    func chooseCapture(_ on: Bool) {
+        captureMouse = on
+        prefs.put("capture-mouse", on ? "" : "no")
+    }
+
     /// A key of a real keyboard in the viewer. `true`: it is for the source, and iOS does nothing with it.
-    /// Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the desktop client.
+    /// Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the desktop client. With the
+    /// relative mouse type, Ctrl+Alt+M frees the mouse or captures it.
     func hardKey(_ code: String, _ pressed: Bool) -> Bool {
         guard screen.watching != nil, sheet == nil else { return false }
         let again = keysDown.contains(code)
@@ -344,6 +357,13 @@ final class AppModel {
         if pressed, ctrlAlt, code == "KeyR" {
             keyboardLost()
             engine.ask("control", ["take": false])
+            released = code
+            return true
+        }
+        if pressed, ctrlAlt, code == "KeyM", stream.relative {
+            keyboardLost()
+            chooseCapture(!captureMouse)
+            say(captureMouse ? "Click the picture to capture the mouse." : "The mouse is free. Ctrl+Alt+M captures it again.")
             released = code
             return true
         }

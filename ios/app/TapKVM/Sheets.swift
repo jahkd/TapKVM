@@ -467,8 +467,12 @@ private struct MouseTypeSheet: View {
         Title("Mouse type")
         Small(may ? "Changes the box for everyone. The source sees the mouse unplugged and plugged in again."
             : !m.stream.control ? "Take control first to change it." : "Your account may not change it.")
-        Choice(all: [false, true], now: m.stream.relative, label: { $0 ? "Relative (like a plugged-in mouse, for DVRs)" : "Absolute (lands where you point)" },
+        Choice(all: [false, true], now: m.stream.relative, label: { $0 ? "Relative (like a plugged-in mouse, for almost any source)" : "Absolute (lands where you point, best for a computer)" },
                choose: { m.askMouseType(relative: $0) }).disabled(!may)
+        if m.stream.relative, UIDevice.current.userInterfaceIdiom == .pad {
+            Toggle("Capture the mouse", isOn: Binding(get: { m.captureMouse }, set: m.chooseCapture)).frame(minHeight: 48)
+            Small("For a real mouse and keyboard at this iPad. Ctrl+Alt+M frees the mouse, and Ctrl+Alt+R ends control.")
+        }
     }
 }
 

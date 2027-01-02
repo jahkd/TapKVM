@@ -1075,3 +1075,36 @@ async fn a_lost_tunnel_gives_one_alert() {
     assert!(check_connection(&app, &mut bad).await.is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// D270: a route that is not from TapKVM gives one alert for those who manage security, and one
+/// entry in the audit trail. It comes again only after a change.
+#[tokio::test]
+async fn a_foreign_route_gives_one_alert() {
+    use crate::netctl::NetdResponse;
+    use crate::tests::{FakeNetd, test_app_netd};
+    let answer = Arc::new(Mutex::new(serde_json::json!({ "foreign_routes": ["ssh://localhost:22"] })));
+    let a = answer.clone();
+    let n = FakeNetd::start("tunnel-routes", move |_| NetdResponse::ok(a.lock().unwrap().clone()));
+    let (app, _rx, dir) = test_app_netd("tunnel-routes", &n);
+    let say = |v: serde_json::Value| *answer.lock().unwrap() = serde_json::json!({ "foreign_routes": v });
+    assert_eq!(check_routes(&app).await, None, "off: not checked");
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let text = check_routes(&app).await.expect("an alert");
+    assert!(text.contains("ssh://localhost:22"), "{text}");
+    let e = crate::events::Event { ts: 0, level: "WARN".into(), source: "tunnel".into(), message: text };
+    assert_eq!(crate::bell::alert_for(&e), Some((crate::perm::Perm::SecurityManage, "warn")));
+    assert_eq!(check_routes(&app).await, None, "one time only");
+    say(serde_json::Value::Null);
+    assert_eq!(check_routes(&app).await, None, "no claim");
+    say(serde_json::json!([]));
+    assert_eq!(check_routes(&app).await, None, "the route is gone");
+    say(serde_json::json!(["ssh://localhost:22"]));
+    assert!(check_routes(&app).await.is_some(), "it is back");
+    let rows = app.db.audit_list(0, None, "tunnel.foreign_route").unwrap();
+    let results: Vec<&str> = rows.iter().map(|r| r.result.as_str()).collect();
+    assert_eq!(results, ["blocked", "gone", "blocked"], "also when it went away");
+    assert!(rows.iter().all(|r| r.target == "ssh://localhost:22"));
+    // What was told is in the database, so a restart does not tell it again.
+    assert_eq!(app.db.setting(KEY_FOREIGN).unwrap().as_deref(), Some("ssh://localhost:22"));
+    let _ = std::fs::remove_dir_all(dir);
+}
